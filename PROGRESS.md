@@ -77,6 +77,8 @@ macOS와 Ubuntu에서 Rust 시험 39개가 각각 통과했다. Ubuntu 시험은
 
 Windows는 Mac에서 `cargo check --locked --target x86_64-pc-windows-gnu`를 통과했다. UTM에는 Ubuntu 한 대만 등록되어 있어 Windows 실행은 미검증이다.
 
+Mac에서 `cargo-xwin` 0.25.0으로 Windows x64(MSVC) 앱과 시험 실행 파일을 빌드했다. 빌드만 확인했고 Windows 실행은 미검증이다. 실행 절차와 결과 표는 [Windows 시험](docs/windows-test.md)에 있다. 시험 스크립트는 Mac의 `pwsh`로 문법 검사와 메모 5,000개 생성만 확인했다.
+
 ## 결정 사항과 조사
 
 - 비공개 저장소에서 개발하고 공개 시 오픈소스로 제공한다. 5단계 네트워크는 메모 사본 전송에 한정한다.
@@ -86,4 +88,4 @@ Windows는 Mac에서 `cargo check --locked --target x86_64-pc-windows-gnu`를 �
 
 ## 다음 세션
 
-`git status -sb`와 이 문서를 확인한다. 실제 두 PC와 Dropbox에서 오프라인 편집 후 자동 동기화와 첨부 열기를 확인한다. Windows는 1~3단계 실행 시험, Linux는 [수동 시험](docs/manual-test.md)의 남은 항목과 성능, 3단계 관리기·검색·알람 등 화면 시험이 남았다. 명세 0절에 따라 사용자 지시 전에는 4단계 배포를 시작하지 않는다.
+`git status -sb`와 이 문서를 확인한다. 실제 두 PC와 Dropbox에서 오프라인 편집 후 자동 동기화와 첨부 열기를 확인한다. 집의 Windows PC에서 [Windows 시험](docs/windows-test.md)의 결과 표를 채운다. Linux는 [수동 시험](docs/manual-test.md)의 남은 항목과 성능, 3단계 관리기·검색·알람 등 화면 시험이 남았다. 명세 0절에 따라 사용자 지시 전에는 4단계 배포를 시작하지 않는다.
