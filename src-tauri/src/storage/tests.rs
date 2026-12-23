@@ -163,6 +163,77 @@ fn two_clients_keep_both_across_restart_with_attachments() -> Result<()> {
 }
 
 #[test]
+fn offline_edits_survive_conflict_copy_and_return_sync() -> Result<()> {
+    let (base, a, mut left, id) = setup()?;
+    let peer = base.path().join("peer");
+    fs::create_dir(&peer)?;
+    let mut b = Store::open(base.path().join("peer-local"), peer)?;
+    let file = format!("notes/{id}.md");
+    fs::copy(a.root.join(&file), b.root.join(&file))?;
+    let mut right = Notes::new();
+    b.start(&mut right)?;
+
+    for (store, notes, label) in [(&a, &mut left, "서울"), (&b, &mut right, "부산")] {
+        let dir = store.root.join("attachments").join(&id);
+        fs::create_dir(&dir)?;
+        fs::write(dir.join(format!("{label}.txt")), label)?;
+        let note = notes.get_mut(&id).unwrap();
+        edit(
+            note,
+            &format!("{label}\n[파일](../attachments/{id}/{label}.txt)"),
+        );
+        store.flush(&id, note)?;
+        assert!(note.conflict.is_none());
+    }
+
+    // Simulate the sync provider delivering the second revision as a sibling file.
+    let sibling = "notes/other.md";
+    let attachment = format!("attachments/{id}/부산.txt");
+    fs::copy(b.root.join(&attachment), a.root.join(&attachment))?;
+    fs::copy(b.root.join(&file), a.root.join(sibling))?;
+    fs::rename(b.root.join(&file), b.root.join(sibling))?;
+    fs::copy(a.root.join(&file), b.root.join(&file))?;
+    a.scan(&mut left)?;
+    b.scan(&mut right)?;
+    assert!(right[&id].conflict.is_some());
+    let note = &left[&id];
+    let versions = [
+        note.disk.as_ref().unwrap().hash.clone(),
+        note.conflict.as_ref().unwrap().hash.clone(),
+    ];
+    a.resolve(note, Choice::Both, &versions)?;
+    a.scan(&mut left)?;
+    assert!(!a.root.join(sibling).exists());
+    fs::remove_file(b.root.join(sibling))?;
+    for key in left.keys() {
+        let path = format!("notes/{key}.md");
+        fs::copy(a.root.join(&path), b.root.join(&path))?;
+        let dir = format!("attachments/{key}");
+        fs::create_dir_all(b.root.join(&dir))?;
+        for entry in fs::read_dir(a.root.join(&dir))? {
+            let entry = entry?;
+            fs::copy(entry.path(), b.root.join(&dir).join(entry.file_name()))?;
+        }
+    }
+    for store in [a, b] {
+        let mut notes = Notes::new();
+        let (local, root) = (store.local.clone(), store.root.clone());
+        drop(store);
+        Store::open(local, root.clone())?.start(&mut notes)?;
+        assert_eq!(notes.len(), 2);
+        assert!(notes.contains_key(&id));
+        for (key, note) in notes {
+            let label = if key == id { "서울" } else { "부산" };
+            let link = format!("../attachments/{key}/{label}.txt");
+            assert_eq!(note.text, format!("{label}\n[파일]({link})"));
+            assert_eq!(fs::read_to_string(root.join("notes").join(link))?, label);
+            assert!(note.conflict.is_none());
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn duplicate_id_by_content_and_external_changes() -> Result<()> {
     for choice in [Choice::First, Choice::Second] {
         let (_base, store, mut notes, id) = setup()?;

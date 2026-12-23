@@ -282,7 +282,10 @@ fn fold(window: WebviewWindow, state: State<Desktop>, folded: bool) -> tauri::Re
             LogicalSize::new(220., 120.)
         };
         window.set_min_size(Some(min))?;
+        #[cfg(target_os = "linux")]
+        window.set_max_size(folded.then_some(min))?;
         window.set_size(LogicalSize::new(note.width(side), note.height(side)))?;
+        #[cfg(not(target_os = "linux"))]
         if folded {
             window.set_resizable(false)?;
         }
