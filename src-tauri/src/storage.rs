@@ -1,0 +1,288 @@
+use crate::{
+    document::{atomic, matches_hash, new_id, Document},
+    notes::Note,
+};
+use anyhow::{ensure, Result};
+use rusqlite::{params, Connection, OptionalExtension};
+use serde::Deserialize;
+use std::{collections::BTreeMap, fs, path::PathBuf, time::UNIX_EPOCH};
+use unicode_normalization::UnicodeNormalization;
+
+type Notes = BTreeMap<String, Note>;
+
+pub struct Store {
+    pub root: PathBuf,
+    pub local: PathBuf,
+    db: Connection,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Choice {
+    First,
+    Second,
+    Both,
+}
+
+impl Store {
+    pub fn open(local: PathBuf, root: PathBuf) -> Result<Self> {
+        fs::create_dir_all(&local)?;
+        let root = root.canonicalize()?;
+        let local = local.canonicalize()?;
+        ensure!(
+            !local.starts_with(&root) && !root.starts_with(&local),
+            "overlapping folders"
+        );
+        for name in ["notes", "trash", "attachments"] {
+            let dir = root.join(name);
+            ensure!(!dir.is_symlink(), "invalid folder");
+            fs::create_dir_all(dir)?;
+        }
+        let db = Connection::open(local.join("dakpad.sqlite3"))?;
+        db.execute_batch("
+            CREATE TABLE IF NOT EXISTS window_state (
+                note_id TEXT PRIMARY KEY, x INTEGER, y INTEGER, width REAL, height REAL,
+                folded INTEGER, always_on_top INTEGER, visible INTEGER, content_hidden INTEGER DEFAULT 0);
+            CREATE TABLE IF NOT EXISTS note_index (
+                note_id TEXT PRIMARY KEY, path TEXT, title TEXT, mtime INTEGER, content_hash TEXT);
+            CREATE VIRTUAL TABLE IF NOT EXISTS note_fts USING fts5(
+                note_id UNINDEXED, title, body, tags, tokenize='trigram');
+        ")?;
+        Ok(Self { local, root, db })
+    }
+
+    pub fn start(&mut self, notes: &mut Notes) -> Result<()> {
+        let prototype = self.local.join("prototype.json");
+        let marker = self.local.join("imported.json");
+        if prototype.try_exists()? && !marker.try_exists()? {
+            let old: Notes = serde_json::from_slice(&fs::read(prototype)?)?;
+            let mut imported = BTreeMap::new();
+            for (key, mut note) in old {
+                let id = new_id();
+                self.create(&id, &mut note)?;
+                imported.insert(key, id);
+            }
+            atomic(&marker, &serde_json::to_vec(&imported)?, None)?;
+        }
+        self.db
+            .execute_batch("DELETE FROM note_index; DELETE FROM note_fts;")?;
+        self.scan(notes)?;
+        if notes.is_empty() {
+            let id = new_id();
+            let mut note = Note::default();
+            self.create(&id, &mut note)?;
+            notes.insert(id, note);
+        }
+        Ok(())
+    }
+
+    pub fn create(&self, id: &str, note: &mut Note) -> Result<()> {
+        let mut doc = Document::new(&self.root.join("notes"), id, note.text.clone(), note.color);
+        doc.write()?;
+        self.index(&doc)?;
+        note.disk = Some(doc);
+        self.window(id, note)
+    }
+
+    fn restore(&self, id: &str) -> Result<Note> {
+        Ok(self.db.query_row(
+            "SELECT x,y,width,height,folded,always_on_top,visible FROM window_state WHERE note_id=?",
+            [id],|row| {
+                let x:Option<i32>=row.get(0)?;
+                let y:Option<i32>=row.get(1)?;
+                Ok(Note { position:x.zip(y), width:row.get(2)?,height:row.get(3)?,
+                    folded:row.get(4)?,pinned:row.get(5)?,visible:row.get(6)?,..Note::default() })
+            }).optional()?.unwrap_or_default())
+    }
+
+    fn window(&self, id: &str, note: &Note) -> Result<()> {
+        self.db.execute(
+            "INSERT INTO window_state(note_id,x,y,width,height,folded,always_on_top,visible)
+            VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(note_id) DO UPDATE SET
+            x=excluded.x,y=excluded.y,width=excluded.width,height=excluded.height,
+            folded=excluded.folded,always_on_top=excluded.always_on_top,visible=excluded.visible",
+            params![
+                id,
+                note.position.map(|p| p.0),
+                note.position.map(|p| p.1),
+                note.width,
+                note.height,
+                note.folded,
+                note.pinned,
+                note.visible
+            ],
+        )?;
+        Ok(())
+    }
+
+    fn index(&self, doc: &Document) -> Result<()> {
+        let mtime = doc
+            .path
+            .metadata()?
+            .modified()?
+            .duration_since(UNIX_EPOCH)?
+            .as_millis() as i64;
+        let body: String = doc.text.nfc().collect();
+        let title = body.lines().next().unwrap_or_default();
+        let tags = doc.meta["tags"]
+            .as_sequence()
+            .into_iter()
+            .flatten()
+            .filter_map(|v| v.as_str())
+            .collect::<Vec<_>>()
+            .join(" ")
+            .nfc()
+            .collect::<String>();
+        let tx = self.db.unchecked_transaction()?;
+        tx.execute(
+            "INSERT OR REPLACE INTO note_index VALUES(?,?,?,?,?)",
+            params![doc.id, doc.path.to_string_lossy(), title, mtime, doc.hash],
+        )?;
+        tx.execute("DELETE FROM note_fts WHERE note_id=?", [&doc.id])?;
+        tx.execute(
+            "INSERT INTO note_fts VALUES(?,?,?,?)",
+            params![doc.id, title, body, tags],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn flush(&self, id: &str, note: &mut Note) -> Result<()> {
+        if note.dirty.is_some() && !note.composing {
+            let mut doc = note.disk.clone().unwrap();
+            doc.text.clone_from(&note.text);
+            doc.set_color(note.color);
+            if !doc.write()? {
+                // Keep the unsaved version on disk too, even if the app exits before a decision.
+                let other = if doc.path.try_exists()? {
+                    ensure!(!doc.path.is_symlink(), "invalid note");
+                    Some(Document::read(doc.path.clone())?)
+                } else {
+                    None
+                };
+                doc.path = doc.path.with_file_name(format!("{}-{}.md", id, new_id()));
+                doc.hash.clear();
+                doc.write()?;
+                note.conflict = other.filter(|d| d.id == id);
+            }
+            note.disk = Some(doc);
+            self.index(note.disk.as_ref().unwrap())?;
+            note.dirty = None;
+        }
+        self.window(id, note)
+    }
+
+    pub fn scan(&self, notes: &mut Notes) -> Result<Vec<String>> {
+        let mut groups: BTreeMap<String, Vec<Document>> = BTreeMap::new();
+        let mut paths = Vec::new();
+        for entry in fs::read_dir(self.root.join("notes"))? {
+            let entry = entry?;
+            if entry.file_type()?.is_file() && entry.path().extension().is_some_and(|e| e == "md") {
+                paths.push(entry.path());
+            }
+        }
+        paths.sort();
+        for path in paths {
+            let doc = Document::read(path)?;
+            groups.entry(doc.id.clone()).or_default().push(doc);
+        }
+        let mut changed = Vec::new();
+        let mut flushed = Vec::new();
+        for (id, note) in notes.iter_mut() {
+            if note.composing {
+                groups.remove(id);
+                continue;
+            }
+            let Some(old) = &note.disk else { continue };
+            let same = groups.get(id).is_some_and(|docs| {
+                docs.iter()
+                    .any(|d| d.path == old.path && d.hash == old.hash)
+            });
+            if note.dirty.is_some() && (!same || groups[id].len() > 1) {
+                self.flush(id, note)?;
+                flushed.push(id.clone());
+                continue;
+            }
+            if !groups.contains_key(id) {
+                self.db
+                    .execute("DELETE FROM note_index WHERE note_id=?", [id])?;
+                self.db
+                    .execute("DELETE FROM note_fts WHERE note_id=?", [id])?;
+                changed.push(id.clone());
+            }
+        }
+        if !flushed.is_empty() {
+            flushed.extend(self.scan(notes)?);
+            return Ok(flushed);
+        }
+        for id in &changed {
+            notes.remove(id);
+        }
+        for (id, mut docs) in groups {
+            let current = notes.get(&id);
+            let previous = current.and_then(|n| n.disk.as_ref());
+            let canonical = self.root.join("notes").join(format!("{id}.md"));
+            let preferred = previous.map_or(canonical.as_path(), |d| d.path.as_path());
+            let i = docs.iter().position(|d| d.path == preferred).unwrap_or(0);
+            let first = docs.remove(i);
+            let other = docs.into_iter().next();
+            if previous.is_some_and(|d| d.hash == first.hash && d.path == first.path)
+                && current
+                    .and_then(|n| n.conflict.as_ref())
+                    .map(|d| (&d.path, &d.hash))
+                    == other.as_ref().map(|d| (&d.path, &d.hash))
+            {
+                continue;
+            }
+            self.index(&first)?;
+            let mut note = match notes.remove(&id) {
+                Some(n) => n,
+                None => self.restore(&id)?,
+            };
+            note.text.clone_from(&first.text);
+            note.color = first.color();
+            if first.meta.is_null() || other.is_some() {
+                note.visible = true;
+                note.folded = false;
+            }
+            note.disk = Some(first);
+            note.conflict = other;
+            notes.insert(id.clone(), note);
+            changed.push(id);
+        }
+        Ok(changed)
+    }
+
+    pub fn resolve(&self, note: &Note, choice: Choice, versions: &[String; 2]) -> Result<()> {
+        let first = note.disk.as_ref().unwrap();
+        let second = note
+            .conflict
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("no conflict"))?;
+        ensure!(
+            first.hash == versions[0]
+                && second.hash == versions[1]
+                && matches_hash(&first.path, &first.hash)?
+                && matches_hash(&second.path, &second.hash)?,
+            "conflict changed"
+        );
+        let (mut keep, discard) = match choice {
+            Choice::First => (first.clone(), second),
+            Choice::Second => (second.clone(), first),
+            Choice::Both => {
+                second.fork(&self.root)?;
+                (first.clone(), second)
+            }
+        };
+        ensure!(
+            matches_hash(&discard.path, &discard.hash)? && matches_hash(&keep.path, &keep.hash)?,
+            "changed before resolution"
+        );
+        fs::remove_file(&discard.path)?;
+        keep.canonicalize()?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+pub mod tests;

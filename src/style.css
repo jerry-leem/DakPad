@@ -164,3 +164,42 @@ main {
   border-block-start-color: #0002;
   border-inline-start-color: #0002;
 }
+#conflict:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-block-size: 0;
+  padding: 10px;
+  gap: 8px;
+  overflow: auto;
+  font-size: 13px;
+}
+.versions,
+.choices {
+  display: flex;
+  gap: 6px;
+}
+.versions {
+  flex: 1;
+  min-block-size: 60px;
+}
+.versions pre {
+  margin: 0;
+  flex: 1;
+  min-inline-size: 0;
+  padding: 8px;
+  background: #ffffff85;
+  border-radius: 6px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: inherit;
+}
+.choices button {
+  flex: 1;
+  background: var(--bar);
+}
+#both {
+  background: #283c48;
+  color: white;
+}

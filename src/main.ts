@@ -1,13 +1,20 @@
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { EditorView, keymap, placeholder } from "@codemirror/view";
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
 import "./style.css";
 
-const { note, messages, wayland } = await invoke<{
+type Snapshot = {
   note: { text: string; color: string; folded: boolean; pinned: boolean };
   messages: Record<string, string>;
   wayland: boolean;
-}>("initialize");
+  invalid: boolean;
+  readonly: boolean;
+  conflict: { first: string; second: string; versions: string[] } | null;
+};
+let snapshot = await invoke<Snapshot>("initialize");
+const { note, messages, wayland } = snapshot;
+const comparison = document.querySelector<HTMLElement>("#conflict")!;
 const title = document.querySelector<HTMLElement>("#title")!;
 const editor = document.querySelector("main")!;
 const alertBox = document.querySelector<HTMLElement>("[role=alert]")!;
@@ -31,7 +38,15 @@ function render() {
     ? ""
     : note.text.split("\n", 1)[0].trim() || messages.empty;
   title.title = title.textContent;
-  editor.hidden = note.folded;
+  editor.hidden = note.folded || !!snapshot.conflict;
+  comparison.hidden = note.folded || !snapshot.conflict;
+  button("color").disabled = snapshot.readonly;
+  if (snapshot.conflict) {
+    comparison.querySelector("strong")!.textContent = messages.conflict;
+    const [first, second] = comparison.querySelectorAll("pre");
+    first.textContent = snapshot.conflict.first;
+    second.textContent = snapshot.conflict.second;
+  }
   document.body.classList.toggle("tile", note.folded);
   document.body.dataset.color = note.color;
   for (const swatch of palette.querySelectorAll("button")) {
@@ -46,23 +61,26 @@ function render() {
 }
 
 let view: EditorView | undefined;
+let composing = false;
 function publish() {
   if (!view || view.compositionStarted) return;
   const text = view.state.doc.toString();
-  if (text === note.text) return;
+  if (text === note.text && !composing) return;
+  composing = false;
   note.text = text;
   render();
-  void invoke("edit", { text }).catch(report);
+  void invoke("edit", { text, composing: false }).catch(report);
 }
 function focusEditor() {
-  if (note.folded) return;
+  if (note.folded || snapshot.conflict) return;
   view ??= new EditorView({
     parent: editor,
     doc: note.text,
     extensions: [
       history(),
-      keymap.of([...defaultKeymap, ...historyKeymap]),
+      keymap.of(snapshot.readonly ? [] : [...defaultKeymap, ...historyKeymap]),
       EditorView.lineWrapping,
+      EditorView.editable.of(!snapshot.readonly),
       placeholder(messages.placeholder),
       EditorView.contentAttributes.of({
         "aria-label": messages.editor,
@@ -83,11 +101,18 @@ editor.addEventListener(
   },
   true,
 );
+editor.addEventListener("compositionstart", () => {
+  composing = true;
+  void invoke("edit", { text: note.text, composing: true }).catch(report);
+});
 editor.addEventListener("compositionend", () => setTimeout(publish, 0));
 
 async function toggleFold() {
   const folded = !note.folded;
-  if (folded) palette.hidePopover?.();
+  if (folded) {
+    palette.hidePopover?.();
+    publish();
+  }
   await invoke("fold", { folded });
   note.folded = folded;
   render();
@@ -112,9 +137,11 @@ for (const color of ["yellow", "green", "blue", "pink", "purple", "gray"]) {
 }
 for (const id of ["new", "hide", "pin", "color"]) label(id);
 button("new").onclick = () => void invoke("new_note").catch(report);
-button("hide").onclick = () => void invoke("hide").catch(report);
+button("hide").onclick = () => {
+  publish();
+  void invoke("hide").catch(report);
+};
 button("pin").hidden = wayland;
-if (wayland) warn(messages.unsupported);
 button("pin").onclick = () => {
   const pinned = !note.pinned;
   void invoke("pin", { pinned })
@@ -156,8 +183,32 @@ title.onmousedown = (event) => {
     }
   };
 };
-render();
-focusEditor();
+for (const choice of ["first", "second", "both"]) {
+  button(choice).textContent = messages[choice];
+  button(choice).onclick = () => {
+    const versions = snapshot.conflict?.versions;
+    void invoke("resolve", { choice, versions }).catch(report);
+  };
+}
+function display() {
+  alertBox.hidden = true;
+  if (snapshot.invalid) warn(messages.invalid);
+  else if (snapshot.readonly && !snapshot.conflict) warn(messages.readonly);
+  else if (wayland) warn(messages.unsupported);
+  render();
+  focusEditor();
+}
+await listen("storage-error", () => warn(messages["storage-error"]));
+await listen("storage-change", async () => {
+  const latest = await invoke<Snapshot>("initialize");
+  if (composing) return;
+  view?.destroy();
+  view = undefined;
+  snapshot = latest;
+  Object.assign(note, latest.note);
+  display();
+});
+display();
 await invoke("ready");
 requestAnimationFrame(() =>
   requestAnimationFrame(() => void invoke("painted")),

@@ -1,5 +1,6 @@
+use crate::{document::Document, storage::Store};
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, fs, path::PathBuf, sync::Mutex, time::Instant};
+use std::{collections::BTreeMap, sync::Mutex, time::Instant};
 
 #[derive(Clone, Copy, Default, Deserialize, Serialize, Debug, PartialEq)]
 #[serde(rename_all = "lowercase")]
@@ -16,6 +17,14 @@ pub enum Color {
 #[derive(Clone, Deserialize, Serialize)]
 pub struct Note {
     pub text: String,
+    #[serde(skip)]
+    pub disk: Option<Document>,
+    #[serde(skip)]
+    pub conflict: Option<Document>,
+    #[serde(skip)]
+    pub dirty: Option<Instant>,
+    #[serde(skip)]
+    pub composing: bool,
     #[serde(default)]
     pub color: Color,
     pub position: Option<(i32, i32)>,
@@ -30,6 +39,10 @@ impl Default for Note {
     fn default() -> Self {
         Self {
             text: String::new(),
+            disk: None,
+            conflict: None,
+            dirty: None,
+            composing: false,
             color: Color::Yellow,
             position: None,
             width: 340.,
@@ -42,6 +55,14 @@ impl Default for Note {
 }
 
 impl Note {
+    pub fn readonly(&self) -> bool {
+        self.conflict.is_some()
+            || self
+                .disk
+                .as_ref()
+                .is_some_and(|d| d.meta.is_null() || d.meta["readonly"].as_bool() == Some(true))
+    }
+
     pub fn width(&self, side: f64) -> f64 {
         if self.folded {
             side
@@ -71,13 +92,18 @@ pub struct Desktop {
     pub messages: BTreeMap<&'static str, String>,
     pub wayland: bool,
     pub opening: Mutex<BTreeMap<String, Instant>>,
-    pub path: Option<PathBuf>,
+    pub store: Option<Mutex<Store>>,
 }
 
 impl Desktop {
-    pub fn load(path: PathBuf, benchmark: bool) -> Result<Self, Box<dyn std::error::Error>> {
+    pub fn load(
+        mut store: Option<Store>,
+        messages: BTreeMap<&'static str, String>,
+    ) -> anyhow::Result<Self> {
         let mut notes = BTreeMap::new();
-        if benchmark {
+        if let Some(store) = &mut store {
+            store.start(&mut notes)?;
+        } else {
             for i in 0..30 {
                 notes.insert(
                     format!("note-{i:02}"),
@@ -88,32 +114,30 @@ impl Desktop {
                     },
                 );
             }
-        } else if path.try_exists()? {
-            notes = serde_json::from_slice(&fs::read(&path)?)?;
         }
-        if notes.is_empty() {
-            notes.insert("note-0".into(), Note::default());
-        }
-        let lang = sys_locale::get_locale().unwrap_or_default();
         Ok(Self {
             notes: Mutex::new(notes),
-            messages: crate::locale::messages(&lang),
+            messages,
             wayland: cfg!(target_os = "linux")
                 && (std::env::var("GDK_BACKEND").is_ok_and(|b| b == "wayland")
                     || (std::env::var_os("WAYLAND_DISPLAY").is_some()
                         && std::env::var("GDK_BACKEND").as_deref() != Ok("x11"))),
             opening: Mutex::default(),
-            path: (!benchmark).then_some(path),
+            store: store.map(Mutex::new),
         })
     }
 
-    pub fn save(&self) -> std::io::Result<()> {
-        if let Some(path) = &self.path {
-            let notes = self.notes.lock().unwrap();
-            fs::create_dir_all(path.parent().unwrap())?;
-            let tmp = path.with_extension("tmp");
-            fs::write(&tmp, serde_json::to_vec(&*notes)?)?;
-            fs::rename(tmp, path)?;
+    pub fn save(&self, only: Option<&str>) -> std::io::Result<()> {
+        if let Some(store) = &self.store {
+            let mut notes = self.notes.lock().unwrap();
+            let store = store.lock().unwrap();
+            for (id, note) in notes.iter_mut() {
+                if only.is_some_and(|key| key != id) {
+                    continue;
+                }
+                note.composing = false;
+                store.flush(id, note).map_err(std::io::Error::other)?;
+            }
         }
         Ok(())
     }

@@ -1,0 +1,243 @@
+use super::*;
+use std::{
+    io::{BufRead, BufReader, Write},
+    path::Path,
+    process::{Command, Stdio},
+    time::Instant,
+};
+use tempfile::{tempdir, TempDir};
+
+fn setup() -> Result<(TempDir, Store, Notes, String)> {
+    let base = tempdir()?;
+    let root = base.path().join("DakPad");
+    fs::create_dir(&root)?;
+    let mut store = Store::open(base.path().join("local"), root)?;
+    let mut notes = Notes::new();
+    store.start(&mut notes)?;
+    let id = notes.keys().next().unwrap().clone();
+    Ok((base, store, notes, id))
+}
+
+fn edit(note: &mut Note, text: &str) {
+    note.text = text.into();
+    note.dirty = Some(Instant::now());
+}
+
+pub fn before_replace(path: &Path) {
+    if std::env::var_os("DAKPAD_CRASH_FILE").as_deref() == Some(path.as_os_str()) {
+        println!("ready");
+        std::io::stdout().flush().unwrap();
+        let _ = std::io::stdin().read_line(&mut String::new());
+    }
+}
+
+#[test]
+fn forced_termination_during_100_saves() -> Result<()> {
+    if let Some(path) = std::env::var_os("DAKPAD_CRASH_FILE") {
+        let mut doc = Document::read(path.into())?;
+        doc.text = "새 데이터".repeat(2000);
+        doc.write()?;
+        return Ok(());
+    }
+    let (_base, store, mut notes, id) = setup()?;
+    let note = notes.get_mut(&id).unwrap();
+    let path = note.disk.as_ref().unwrap().path.clone();
+    for i in 0..100 {
+        edit(note, &format!("기록 {i}"));
+        store.flush(&id, note)?;
+        let saved = fs::read(&path)?;
+        let mut child = Command::new(std::env::current_exe()?)
+            .args([
+                "--exact",
+                "storage::tests::forced_termination_during_100_saves",
+                "--nocapture",
+            ])
+            .env("DAKPAD_CRASH_FILE", &path)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()?;
+        let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+        assert!(lines.any(|l| l.unwrap() == "ready"));
+        child.kill()?;
+        assert!(!child.wait()?.success());
+        assert_eq!(fs::read(&path)?, saved);
+        assert_eq!(Document::read(path.clone())?.text, note.text);
+    }
+    Ok(())
+}
+
+#[test]
+fn yaml_newlines_and_rebuild() -> Result<()> {
+    let (_base, store, mut notes, id) = setup()?;
+    let path = notes[&id].disk.as_ref().unwrap().path.clone();
+    fs::write(&path,format!("---\r\nid: {id}\r\ncreated: 2026-12-24T00:00:00+09:00\r\ncolor: violet\r\nextra:\r\n  nested: [3, 4]\r\ntags: [회의]\r\n---\r\n원문"))?;
+    assert_eq!(store.scan(&mut notes)?, [id.as_str()]);
+    let note = notes.get_mut(&id).unwrap();
+    assert_eq!(note.color, crate::notes::Color::Yellow);
+    edit(note, "한글\n내용");
+    store.flush(&id, note)?;
+    let raw = fs::read_to_string(&path)?;
+    assert!(!raw.replace("\r\n", "").contains('\n'));
+    assert!(raw.ends_with("한글\r\n내용"));
+    let restored = Document::read(path)?;
+    assert_eq!(restored.meta["extra"]["nested"][1], 4);
+    assert_eq!(restored.meta["color"], "violet");
+    let (local, root) = (store.local.clone(), store.root.clone());
+    drop(store);
+    fs::remove_file(local.join("dakpad.sqlite3"))?;
+    let mut reopened = Store::open(local, root)?;
+    reopened.start(&mut Notes::new())?;
+    let rows:i64=reopened.db.query_row("SELECT count(*) FROM note_index JOIN note_fts USING(note_id) WHERE note_id=? AND body=? AND tags=?",params![id,"한글\n내용","회의"],|row|row.get(0))?;
+    assert_eq!(rows, 1);
+    Ok(())
+}
+
+#[test]
+fn malformed_is_untouched_and_plain_markdown_gets_id() -> Result<()> {
+    let (_base, store, mut notes, _) = setup()?;
+    let invalid = store.root.join("notes/bad.md");
+    let raw = "---\ntags: [\n---\n안녕";
+    fs::write(&invalid, raw)?;
+    fs::write(store.root.join("notes/plain.md"), "제목\n본문")?;
+    store.scan(&mut notes)?;
+    let bad = notes.values().find(|n| n.text == raw).unwrap();
+    assert!(bad.readonly());
+    assert_eq!(fs::read_to_string(invalid)?, raw);
+    let imported = notes
+        .values()
+        .find(|n| n.text == "제목\n본문")
+        .unwrap()
+        .disk
+        .as_ref()
+        .unwrap();
+    assert!(imported.id.parse::<ulid::Ulid>().is_ok());
+    assert_eq!(imported.path.file_stem().unwrap(), imported.id.as_str());
+    assert!(store.scan(&mut notes)?.is_empty());
+    Ok(())
+}
+
+#[test]
+fn two_clients_keep_both_across_restart_with_attachments() -> Result<()> {
+    let (base, store, mut a, id) = setup()?;
+    let mut b = Notes::new();
+    let mut other = Store::open(base.path().join("client-b"), store.root.clone())?;
+    other.start(&mut b)?;
+    let dir = store.root.join("attachments").join(&id);
+    fs::create_dir(&dir)?;
+    fs::write(dir.join("test.png"), b"data")?;
+    let link = format!("![x](../attachments/{id}/test.png)");
+    edit(a.get_mut(&id).unwrap(), &format!("A\n{link}"));
+    edit(b.get_mut(&id).unwrap(), &format!("B\n{link}"));
+    store.flush(&id, a.get_mut(&id).unwrap())?;
+    other.flush(&id, b.get_mut(&id).unwrap())?;
+    assert!(b[&id].conflict.is_some());
+    drop(other);
+    let mut reopened = Store::open(base.path().join("client-b"), store.root.clone())?;
+    let mut notes = Notes::new();
+    reopened.start(&mut notes)?;
+    let note = &notes[&id];
+    let second = note.conflict.as_ref().unwrap();
+    let hashes = [
+        note.disk.as_ref().unwrap().hash.clone(),
+        second.hash.clone(),
+    ];
+    assert!(reopened
+        .resolve(note, Choice::First, &[String::new(), String::new()])
+        .is_err());
+    reopened.resolve(note, Choice::Both, &hashes)?;
+    reopened.scan(&mut notes)?;
+    assert_eq!(notes.len(), 2);
+    assert!(notes[&id].text.starts_with('A'));
+    for (key, note) in &notes {
+        if key != &id {
+            assert!(note.text.starts_with('B'));
+        }
+        assert!(note.text.contains(&format!("attachments/{key}/test.png")));
+        assert_eq!(
+            fs::read(store.root.join("attachments").join(key).join("test.png"))?,
+            b"data"
+        );
+        assert!(note.conflict.is_none());
+    }
+    Ok(())
+}
+
+#[test]
+fn duplicate_id_by_content_and_external_changes() -> Result<()> {
+    for choice in [Choice::First, Choice::Second] {
+        let (_base, store, mut notes, id) = setup()?;
+        let mut doc = notes[&id].disk.clone().unwrap();
+        doc.text = "외부".into();
+        doc.write()?;
+        store.scan(&mut notes)?;
+        assert_eq!(notes[&id].text, "외부");
+        doc.path = doc.path.with_file_name("different-name.md");
+        doc.hash.clear();
+        doc.text = "사본".into();
+        doc.write()?;
+        store.scan(&mut notes)?;
+        let note = &notes[&id];
+        let versions = [
+            note.disk.as_ref().unwrap().hash.clone(),
+            note.conflict.as_ref().unwrap().hash.clone(),
+        ];
+        let expected = if matches!(choice, Choice::First) {
+            "외부"
+        } else {
+            "사본"
+        };
+        store.resolve(note, choice, &versions)?;
+        store.scan(&mut notes)?;
+        assert_eq!(notes[&id].text, expected);
+        assert!(notes[&id].conflict.is_none());
+    }
+    Ok(())
+}
+
+#[test]
+fn watcher_defers_during_composition_and_keeps_dirty_text() -> Result<()> {
+    let (_base, store, mut notes, id) = setup()?;
+    let note = notes.get_mut(&id).unwrap();
+    let mut remote = note.disk.clone().unwrap();
+    edit(note, "편집 중");
+    note.composing = true;
+    remote.text = "외부 변경".into();
+    remote.write()?;
+    assert!(store.scan(&mut notes)?.is_empty());
+    assert_eq!(notes[&id].text, "편집 중");
+    notes.get_mut(&id).unwrap().composing = false;
+    assert!(store.scan(&mut notes)?.contains(&id));
+    assert_eq!(notes[&id].conflict.as_ref().unwrap().text, "외부 변경");
+    assert_eq!(notes[&id].disk.as_ref().unwrap().text, "편집 중");
+    assert!(store.scan(&mut notes)?.is_empty());
+    Ok(())
+}
+
+#[test]
+fn prototype_import_once_and_restore_window() -> Result<()> {
+    let base = tempdir()?;
+    let root = base.path().join("vault");
+    fs::create_dir(&root)?;
+    let mut store = Store::open(base.path().join("local"), root)?;
+    let legacy = store.local.join("prototype.json");
+    let old = Note {
+        text: "이전 본문".into(),
+        folded: true,
+        pinned: true,
+        position: Some((12, 34)),
+        ..Note::default()
+    };
+    let data = serde_json::to_vec(&BTreeMap::from([("note-0", old)]))?;
+    fs::write(&legacy, &data)?;
+    for _ in 0..2 {
+        let mut notes = Notes::new();
+        store.start(&mut notes)?;
+        assert_eq!(notes.len(), 1);
+        let note = notes.values().next().unwrap();
+        assert_eq!(note.text, "이전 본문");
+        assert!(note.folded && note.pinned);
+        assert_eq!(note.position, Some((12, 34)));
+        assert_eq!(fs::read(&legacy)?, data);
+    }
+    Ok(())
+}

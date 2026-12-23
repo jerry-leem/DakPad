@@ -34,6 +34,14 @@ pub fn messages(lang: &str) -> BTreeMap<&'static str, String> {
             "pink",
             "purple",
             "gray",
+            "folder",
+            "invalid",
+            "readonly",
+            "storage-error",
+            "conflict",
+            "first",
+            "second",
+            "both",
         ] {
             if let Some(pattern) = bundle.get_message(key).and_then(|msg| msg.value()) {
                 result.insert(

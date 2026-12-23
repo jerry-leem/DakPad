@@ -1,11 +1,15 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod backup;
+mod document;
 mod geometry;
 mod locale;
 mod notes;
+mod storage;
+mod sync;
 
 use notes::{clamp_position, Color, Desktop, Note};
-use std::time::Instant;
+use std::{fs, path::PathBuf, time::Instant};
 use tauri::{
     menu::{Menu, MenuItem},
     tray::TrayIconBuilder,
@@ -61,7 +65,18 @@ fn restore(win: &tauri::Window, label: &str, note: &Note) -> tauri::Result<()> {
                 )
             })
             .collect::<Vec<_>>();
-        let i = label.trim_start_matches("note-").parse::<i32>().unwrap();
+        let i = label
+            .trim_start_matches("note-")
+            .parse::<i32>()
+            .unwrap_or_else(|_| {
+                state
+                    .notes
+                    .lock()
+                    .unwrap()
+                    .keys()
+                    .position(|key| key == label)
+                    .unwrap_or(0) as i32
+            });
         let offset = (i % 10) * 26;
         let position = note.position.unwrap_or_else(|| {
             let (x, y, _, _) = areas.first().copied().unwrap_or_default();
@@ -117,10 +132,20 @@ fn open(app: &AppHandle, label: &str, note: &Note) -> tauri::Result<()> {
 
 fn create(app: &AppHandle) -> tauri::Result<()> {
     let state = app.state::<Desktop>();
-    let note = Note::default();
+    let mut note = Note::default();
     let label = {
         let mut notes = state.notes.lock().unwrap();
-        let label = format!("note-{}", notes.len());
+        let label = if let Some(store) = &state.store {
+            let id = document::new_id();
+            store
+                .lock()
+                .unwrap()
+                .create(&id, &mut note)
+                .map_err(std::io::Error::other)?;
+            id
+        } else {
+            format!("note-{}", notes.len())
+        };
         notes.insert(label.clone(), note.clone());
         label
     };
@@ -139,18 +164,24 @@ async fn new_note(app: AppHandle) -> tauri::Result<()> {
 #[tauri::command]
 fn initialize(window: WebviewWindow, state: State<Desktop>) -> serde_json::Value {
     let notes = state.notes.lock().unwrap();
-    serde_json::json!({"note":notes[window.label()],"messages":state.messages,"wayland":state.wayland})
+    let note = &notes[window.label()];
+    let conflict = note.conflict.as_ref().map(|other| {
+        let disk = note.disk.as_ref().unwrap();
+        serde_json::json!({"first":disk.text,"second":other.text,"versions":[disk.hash,other.hash]})
+    });
+    serde_json::json!({"note":note,"messages":state.messages,"wayland":state.wayland,
+        "invalid":note.disk.as_ref().is_some_and(|d|d.meta.is_null()),"readonly":note.readonly(),"conflict":conflict})
 }
 
 #[tauri::command]
 fn color(window: WebviewWindow, state: State<Desktop>, color: Color) {
-    state
-        .notes
-        .lock()
-        .unwrap()
-        .get_mut(window.label())
-        .unwrap()
-        .color = color;
+    if let Some(note) = state.notes.lock().unwrap().get_mut(window.label()) {
+        if !note.readonly() {
+            note.color = color;
+            note.dirty = Some(Instant::now());
+        }
+    }
+    sync::wake(&window);
 }
 
 #[tauri::command]
@@ -171,10 +202,20 @@ fn painted(window: WebviewWindow, state: State<Desktop>) {
 }
 
 #[tauri::command]
-fn edit(window: WebviewWindow, state: State<Desktop>, text: String) {
+fn edit(window: WebviewWindow, state: State<Desktop>, text: String, composing: bool) {
     if let Some(note) = state.notes.lock().unwrap().get_mut(window.label()) {
-        note.text = text;
+        if !note.readonly() {
+            if note.composing && !composing {
+                sync::rescan(&window);
+            }
+            note.composing = composing;
+            if !composing && text != note.text {
+                note.text = text;
+                note.dirty = Some(Instant::now());
+            }
+        }
     }
+    sync::wake(&window);
 }
 
 #[tauri::command]
@@ -216,7 +257,7 @@ fn fold(window: WebviewWindow, state: State<Desktop>, folded: bool) -> tauri::Re
             .lock()
             .unwrap()
             .insert(window.label().into(), note);
-        state.save()?;
+        state.save(Some(window.label()))?;
         window.destroy()
     }
     #[cfg(not(target_os = "macos"))]
@@ -246,7 +287,7 @@ fn fold(window: WebviewWindow, state: State<Desktop>, folded: bool) -> tauri::Re
             .lock()
             .unwrap()
             .insert(window.label().into(), note);
-        state.save()?;
+        state.save(Some(window.label()))?;
         Ok(())
     }
 }
@@ -260,7 +301,7 @@ fn expand(tile: &tauri::Window, label: &str, state: &Desktop) -> tauri::Result<(
     open(tile.app_handle(), label, &note)?;
     state.notes.lock().unwrap().insert(label.into(), note);
     tile.destroy()?;
-    state.save()?;
+    state.save(Some(label))?;
     Ok(())
 }
 
@@ -278,7 +319,7 @@ fn hide(window: WebviewWindow, state: State<Desktop>) -> tauri::Result<()> {
         .get_mut(window.label())
         .unwrap()
         .visible = false;
-    state.save()?;
+    state.save(Some(window.label()))?;
     window.destroy()
 }
 
@@ -304,14 +345,44 @@ fn main() {
     let moves = geometry::movement_queue();
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
-            initialize, ready, painted, new_note, edit, pin, fold, drag, hide, color
+            initialize,
+            ready,
+            painted,
+            new_note,
+            edit,
+            pin,
+            fold,
+            drag,
+            hide,
+            color,
+            sync::resolve
         ])
         .setup(|app| {
             let benchmark = std::env::args().any(|a| a == "--benchmark");
-            let desktop = Desktop::load(
-                app.path().app_local_data_dir()?.join("prototype.json"),
-                benchmark,
-            )?;
+            let messages = locale::messages(&sys_locale::get_locale().unwrap_or_default());
+            let store = if benchmark {
+                None
+            } else {
+                let local = app.path().app_local_data_dir()?;
+                let config = local.join("folder.json");
+                let root: PathBuf = if config.try_exists()? {
+                    serde_json::from_slice(&fs::read(&config)?)?
+                } else if let Some(folder) = rfd::FileDialog::new()
+                    .set_title(&messages["folder"])
+                    .pick_folder()
+                {
+                    folder
+                } else {
+                    app.handle().exit(0);
+                    return Ok(());
+                };
+                let store = storage::Store::open(local, root)?;
+                if !config.try_exists()? {
+                    document::atomic(&config, &serde_json::to_vec(&store.root)?, None)?;
+                }
+                Some(store)
+            };
+            let desktop = Desktop::load(store, messages)?;
             let items = ["new", "show", "quit"]
                 .map(|id| MenuItem::with_id(app, id, &desktop.messages[id], true, None::<&str>));
             let [new, show, quit] = items;
@@ -336,6 +407,7 @@ fn main() {
                 .build(app)?;
             let initial = desktop.notes.lock().unwrap().clone();
             app.manage(desktop);
+            sync::watch(app.handle())?;
             for (label, note) in initial {
                 if note.visible {
                     open(app.handle(), &label, &note)?;
@@ -392,9 +464,12 @@ fn main() {
             {
                 api.prevent_exit()
             }
-            RunEvent::Exit => {
-                if let Err(e) = app.state::<Desktop>().save() {
-                    eprintln!("{e}");
+            RunEvent::ExitRequested { api, .. } => {
+                if let Some(state) = app.try_state::<Desktop>() {
+                    if let Err(e) = state.save(None) {
+                        api.prevent_exit();
+                        sync::report(app, e);
+                    }
                 }
             }
             _ => {}
