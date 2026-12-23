@@ -48,4 +48,4 @@ OS 로컬 앱 데이터의 `app.dakpad.prototype` 아래에 저장 폴더 경로
 - [Windows 시험 절차](docs/windows-test.md)
 - [HMD 형식 조사](docs/hmd.md)
 
-앱과 트레이 아이콘은 Google의 [Material Icons Round sticky_note_2](https://github.com/google/material-design-icons/blob/master/src/action/sticky_note_2/materialiconsround/24px.svg)에 배경과 색상을 적용했다. [편집한 SVG](assets/dakpad.svg)와 [아이콘의 Apache 2.0 라이선스](assets/LICENSE-Material-Icons.txt)를 포함한다.
+앱과 트레이 아이콘은 Google의 [Material Icons Round sticky_note_2](https://github.com/google/material-design-icons/blob/master/src/action/sticky_note_2/materialiconsround/24px.svg)에 색상을 적용하고 배경은 투명하게 두었다. [편집한 SVG](assets/dakpad.svg)와 [아이콘의 Apache 2.0 라이선스](assets/LICENSE-Material-Icons.txt)를 포함한다.
