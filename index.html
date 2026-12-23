@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>DakPad</title>
+    <title></title>
   </head>
   <body>
     <header>
@@ -11,6 +11,11 @@
         <svg viewBox="0 0 24 24"><path d="M5 12h14M12 5v14" /></svg>
       </button>
       <div id="title"></div>
+      <button id="options" popovertarget="menu">
+        <svg viewBox="0 0 24 24">
+          <path d="M5 12h.3M12 12h.3M19 12h.3" style="stroke-width: 4" />
+        </svg>
+      </button>
       <button id="color" popovertarget="palette">
         <svg viewBox="0 0 24 24">
           <path
@@ -33,6 +38,33 @@
     </header>
     <div role="alert" hidden></div>
     <div id="palette" popover></div>
+    <div id="menu" popover>
+      <button id="attach"></button>
+      <button id="conceal"></button>
+      <button id="manager"></button>
+      <button id="settings"></button>
+      <form id="properties">
+        <label><span data-label="tags"></span><input id="tags" /></label>
+        <label><span data-label="font"></span><input id="font" /></label>
+        <label
+          ><span data-label="alarm"></span
+          ><input type="datetime-local" id="alarm" step="1"
+        /></label>
+        <label
+          ><span data-label="repeat"></span
+          ><select id="repeat"></select
+        ></label>
+        <label
+          ><input type="checkbox" id="lock" /><span data-label="lock"></span
+        ></label>
+        <button id="save"></button>
+      </form>
+      <button id="to-trash"></button>
+    </div>
+    <section id="cover" hidden>
+      <p></p>
+      <button id="reveal"></button>
+    </section>
     <section id="conflict" hidden>
       <strong></strong>
       <div class="versions">
@@ -46,6 +78,6 @@
       </div>
     </section>
     <main></main>
-    <script type="module" src="/src/main.ts"></script>
+    <script type="module" src="/src/start.ts"></script>
   </body>
 </html>

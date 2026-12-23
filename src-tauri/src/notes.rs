@@ -33,6 +33,14 @@ pub struct Note {
     pub folded: bool,
     pub pinned: bool,
     pub visible: bool,
+    #[serde(default)]
+    pub content_hidden: bool,
+    #[serde(skip, default = "opened")]
+    pub opened: bool,
+}
+
+fn opened() -> bool {
+    true
 }
 
 impl Default for Note {
@@ -50,6 +58,8 @@ impl Default for Note {
             folded: false,
             pinned: false,
             visible: true,
+            content_hidden: false,
+            opened: true,
         }
     }
 }
@@ -89,7 +99,7 @@ impl Note {
 
 pub struct Desktop {
     pub notes: Mutex<BTreeMap<String, Note>>,
-    pub messages: BTreeMap<&'static str, String>,
+    pub settings: Mutex<crate::settings::Settings>,
     pub wayland: bool,
     pub opening: Mutex<BTreeMap<String, Instant>>,
     pub store: Option<Mutex<Store>>,
@@ -98,7 +108,7 @@ pub struct Desktop {
 impl Desktop {
     pub fn load(
         mut store: Option<Store>,
-        messages: BTreeMap<&'static str, String>,
+        settings: crate::settings::Settings,
     ) -> anyhow::Result<Self> {
         let mut notes = BTreeMap::new();
         if let Some(store) = &mut store {
@@ -108,7 +118,7 @@ impl Desktop {
                 notes.insert(
                     format!("note-{i:02}"),
                     Note {
-                        text: format!("DakPad {i:02}\n한글 입력 시험"),
+                        text: format!("DakPad {i:02}"),
                         folded: i >= 10,
                         ..Note::default()
                     },
@@ -117,7 +127,7 @@ impl Desktop {
         }
         Ok(Self {
             notes: Mutex::new(notes),
-            messages,
+            settings: Mutex::new(settings),
             wayland: cfg!(target_os = "linux")
                 && (std::env::var("GDK_BACKEND").is_ok_and(|b| b == "wayland")
                     || (std::env::var_os("WAYLAND_DISPLAY").is_some()

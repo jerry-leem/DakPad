@@ -1,19 +1,21 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod actions;
+mod alarm;
+mod attachments;
 mod backup;
 mod document;
 mod geometry;
 mod locale;
 mod notes;
+mod settings;
 mod storage;
 mod sync;
 
 use notes::{clamp_position, Color, Desktop, Note};
 use std::{fs, path::PathBuf, time::Instant};
 use tauri::{
-    menu::{Menu, MenuItem},
-    tray::TrayIconBuilder,
-    AppHandle, Manager, PhysicalPosition, RunEvent, State, WebviewUrl, WebviewWindow,
+    AppHandle, Emitter, Manager, PhysicalPosition, RunEvent, State, WebviewUrl, WebviewWindow,
     WebviewWindowBuilder, WindowEvent,
 };
 
@@ -25,7 +27,7 @@ fn open_tile(app: &AppHandle, label: &str, note: &Note) -> tauri::Result<()> {
         fn dak_install_tile(window: *mut c_void, rgb: u32);
     }
     let win = tauri::window::WindowBuilder::new(app, format!("tile-{label}"))
-        .title("DakPad")
+        .title(app.config().product_name.as_deref().unwrap_or_default())
         .decorations(false)
         .resizable(false)
         .visible(false)
@@ -116,7 +118,7 @@ fn open(app: &AppHandle, label: &str, note: &Note) -> tauri::Result<()> {
         0.
     };
     WebviewWindowBuilder::new(app, label, WebviewUrl::default())
-        .title("DakPad")
+        .title(app.config().product_name.as_deref().unwrap_or_default())
         .decorations(false)
         .visible(false)
         .inner_size(note.width(side), note.height(side))
@@ -153,6 +155,7 @@ fn create(app: &AppHandle) -> tauri::Result<()> {
         state.notes.lock().unwrap().remove(&label);
         return Err(e);
     }
+    app.emit_to("manager", "library-change", ())?;
     Ok(())
 }
 
@@ -164,12 +167,18 @@ async fn new_note(app: AppHandle) -> tauri::Result<()> {
 #[tauri::command]
 fn initialize(window: WebviewWindow, state: State<Desktop>) -> serde_json::Value {
     let notes = state.notes.lock().unwrap();
-    let note = &notes[window.label()];
+    let Some(note) = notes.get(window.label()) else {
+        return serde_json::Value::Null;
+    };
+    let meta = note.disk.as_ref().map(|doc| &doc.meta);
+    let settings = state.settings.lock().unwrap();
     let conflict = note.conflict.as_ref().map(|other| {
         let disk = note.disk.as_ref().unwrap();
         serde_json::json!({"first":disk.text,"second":other.text,"versions":[disk.hash,other.hash]})
     });
-    serde_json::json!({"note":note,"messages":state.messages,"wayland":state.wayland,
+    serde_json::json!({"note":note,"messages":settings.messages(),"settings":*settings,
+        "tags":meta.map(|m|&m["tags"]),"font":meta.map(|m|&m["font"]),"alarm":meta.map(|m|&m["alarm"]),
+        "locked":meta.and_then(|m|m["readonly"].as_bool()).unwrap_or(false),"wayland":state.wayland,
         "invalid":note.disk.as_ref().is_some_and(|d|d.meta.is_null()),"readonly":note.readonly(),"conflict":conflict})
 }
 
@@ -325,7 +334,14 @@ fn hide(window: WebviewWindow, state: State<Desktop>) -> tauri::Result<()> {
 
 fn show_all(app: &AppHandle) -> tauri::Result<()> {
     let state = app.state::<Desktop>();
-    let notes = state.notes.lock().unwrap().clone();
+    let notes: Vec<_> = state
+        .notes
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(_, note)| note.opened)
+        .map(|(id, note)| (id.clone(), note.clone()))
+        .collect();
     for (label, note) in notes {
         if let Some(win) = app
             .get_window(&label)
@@ -341,9 +357,60 @@ fn show_all(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
+fn hide_all(app: &AppHandle) -> tauri::Result<()> {
+    let state = app.state::<Desktop>();
+    let labels: Vec<_> = state
+        .notes
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(_, n)| n.visible)
+        .map(|(id, _)| id.clone())
+        .collect();
+    for label in labels {
+        if let Some(win) = app
+            .get_window(&label)
+            .or_else(|| app.get_window(&format!("tile-{label}")))
+        {
+            state.notes.lock().unwrap().get_mut(&label).unwrap().visible = false;
+            state.save(Some(&label))?;
+            win.destroy()?;
+        }
+    }
+    Ok(())
+}
+
+fn toggle_all(app: &AppHandle) -> tauri::Result<()> {
+    let visible = app
+        .state::<Desktop>()
+        .notes
+        .lock()
+        .unwrap()
+        .values()
+        .any(|n| n.visible);
+    if visible {
+        hide_all(app)
+    } else {
+        show_all(app)
+    }
+}
+
 fn main() {
     let moves = geometry::movement_queue();
     tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
+            if app.try_state::<Desktop>().is_some() {
+                if let Err(e) = settings::panel(app, "manager") {
+                    sync::report(app, e)
+                }
+            }
+        }))
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .plugin(
+            tauri_plugin_opener::Builder::new()
+                .open_js_links_on_click(false)
+                .build(),
+        )
         .invoke_handler(tauri::generate_handler![
             initialize,
             ready,
@@ -355,15 +422,28 @@ fn main() {
             drag,
             hide,
             color,
+            actions::search,
+            actions::open_note,
+            actions::change,
+            actions::trash,
+            actions::from_trash,
+            actions::conceal,
+            actions::open_panel,
+            settings::preferences,
+            settings::configure,
+            attachments::attach,
+            attachments::open_link,
+            attachments::image,
             sync::resolve
         ])
         .setup(|app| {
             let benchmark = std::env::args().any(|a| a == "--benchmark");
-            let messages = locale::messages(&sys_locale::get_locale().unwrap_or_default());
+            let local = app.path().app_local_data_dir()?;
+            let settings = settings::Settings::load((!benchmark).then_some(local.as_path()))?;
+            let messages = settings.messages();
             let store = if benchmark {
                 None
             } else {
-                let local = app.path().app_local_data_dir()?;
                 let config = local.join("folder.json");
                 let root: PathBuf = if config.try_exists()? {
                     serde_json::from_slice(&fs::read(&config)?)?
@@ -382,40 +462,30 @@ fn main() {
                 }
                 Some(store)
             };
-            let desktop = Desktop::load(store, messages)?;
-            let items = ["new", "show", "quit"]
-                .map(|id| MenuItem::with_id(app, id, &desktop.messages[id], true, None::<&str>));
-            let [new, show, quit] = items;
-            let menu = Menu::with_items(app, &[&new?, &show?, &quit?])?;
-            TrayIconBuilder::new()
-                .icon(app.default_window_icon().unwrap().clone())
-                .menu(&menu)
-                .on_menu_event(|app, event| {
-                    let result = match event.id.as_ref() {
-                        "new" => create(app),
-                        "show" => show_all(app),
-                        "quit" => {
-                            app.exit(0);
-                            Ok(())
-                        }
-                        _ => Ok(()),
-                    };
-                    if let Err(e) = result {
-                        eprintln!("{e}");
-                    }
-                })
-                .build(app)?;
-            let initial = desktop.notes.lock().unwrap().clone();
+            let desktop = Desktop::load(store, settings)?;
+            let initial: Vec<_> = desktop
+                .notes
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|(_, n)| n.visible)
+                .map(|(id, n)| (id.clone(), n.clone()))
+                .collect();
             app.manage(desktop);
+            settings::setup(app.handle())?;
             sync::watch(app.handle())?;
+            if initial.is_empty() {
+                settings::panel(app.handle(), "manager")?;
+            }
             for (label, note) in initial {
-                if note.visible {
-                    open(app.handle(), &label, &note)?;
-                }
+                open(app.handle(), &label, &note)?;
             }
             Ok(())
         })
         .on_window_event(move |window, event| {
+            if matches!(window.label(), "manager" | "settings") {
+                return;
+            }
             let state = window.state::<Desktop>();
             let label = window
                 .label()
@@ -459,6 +529,12 @@ fn main() {
         .build(tauri::generate_context!())
         .expect("DakPad")
         .run(|app, event| match event {
+            #[cfg(target_os = "macos")]
+            RunEvent::Reopen { .. } => {
+                if let Err(e) = settings::panel(app, "manager") {
+                    sync::report(app, e)
+                }
+            }
             RunEvent::ExitRequested { api, code, .. }
                 if code.is_none() && app.windows().is_empty() =>
             {

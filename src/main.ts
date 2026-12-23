@@ -2,10 +2,21 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { EditorView, keymap, placeholder } from "@codemirror/view";
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
-import "./style.css";
+const { formatting } = await import("./markdown");
 
 type Snapshot = {
-  note: { text: string; color: string; folded: boolean; pinned: boolean };
+  note: {
+    text: string;
+    color: string;
+    folded: boolean;
+    pinned: boolean;
+    content_hidden: boolean;
+  };
+  settings: { keys: string[]; language: string };
+  locked: boolean;
+  tags: string[] | null;
+  font: string | null;
+  alarm: { at: string; repeat: string } | null;
   messages: Record<string, string>;
   wayland: boolean;
   invalid: boolean;
@@ -34,12 +45,21 @@ function label(id: string, key = id) {
   button(id).setAttribute("aria-label", messages[key]);
 }
 function render() {
-  title.textContent = note.folded
-    ? ""
-    : note.text.split("\n", 1)[0].trim() || messages.empty;
+  const hidden = note.content_hidden;
+  cover.hidden = !hidden || note.folded;
+  button("options").hidden = hidden;
+  button("attach").disabled = snapshot.readonly;
+  button("to-trash").disabled = snapshot.invalid || !!snapshot.conflict;
+  editor.style.fontFamily = snapshot.font
+    ? JSON.stringify(snapshot.font) + ", system-ui"
+    : "";
+  title.textContent =
+    note.folded || hidden
+      ? ""
+      : note.text.split("\n", 1)[0].trim() || messages.empty;
   title.title = title.textContent;
-  editor.hidden = note.folded || !!snapshot.conflict;
-  comparison.hidden = note.folded || !snapshot.conflict;
+  editor.hidden = hidden || note.folded || !!snapshot.conflict;
+  comparison.hidden = hidden || note.folded || !snapshot.conflict;
   button("color").disabled = snapshot.readonly;
   if (snapshot.conflict) {
     comparison.querySelector("strong")!.textContent = messages.conflict;
@@ -72,12 +92,13 @@ function publish() {
   void invoke("edit", { text, composing: false }).catch(report);
 }
 function focusEditor() {
-  if (note.folded || snapshot.conflict) return;
+  if (note.folded || note.content_hidden || snapshot.conflict) return;
   view ??= new EditorView({
     parent: editor,
     doc: note.text,
     extensions: [
       history(),
+      formatting(snapshot.readonly, messages.task, report),
       keymap.of(snapshot.readonly ? [] : [...defaultKeymap, ...historyKeymap]),
       EditorView.lineWrapping,
       EditorView.editable.of(!snapshot.readonly),
@@ -111,6 +132,7 @@ async function toggleFold() {
   const folded = !note.folded;
   if (folded) {
     palette.hidePopover?.();
+    menu.hidePopover?.();
     publish();
   }
   await invoke("fold", { folded });
@@ -135,7 +157,140 @@ for (const color of ["yellow", "green", "blue", "pink", "purple", "gray"]) {
       .catch(report);
   palette.append(swatch);
 }
-for (const id of ["new", "hide", "pin", "color"]) label(id);
+const menu = document.querySelector<HTMLElement>("#menu")!;
+const cover = document.querySelector<HTMLElement>("#cover")!;
+const field = (id: string) =>
+  document.querySelector<HTMLInputElement>("#" + id)!;
+const repeat = document.querySelector<HTMLSelectElement>("#repeat")!;
+const form = document.querySelector<HTMLFormElement>("#properties")!;
+function translate() {
+  document.documentElement.lang = snapshot.settings.language;
+  for (const id of ["new", "hide", "pin", "color", "options"]) label(id);
+  for (const swatch of palette.querySelectorAll("button")) {
+    swatch.title = messages[swatch.dataset.color!];
+    swatch.setAttribute("aria-label", swatch.title);
+  }
+  for (const el of document.querySelectorAll<HTMLElement>("[data-label]"))
+    el.textContent = messages[el.dataset.label!];
+  for (const id of [
+    "manager",
+    "settings",
+    "attach",
+    "conceal",
+    "reveal",
+    "save",
+    "to-trash",
+    "first",
+    "second",
+    "both",
+  ])
+    button(id).textContent = messages[id];
+  cover.querySelector("p")!.textContent = messages.privacy;
+  field("tags").placeholder = messages["tag-hint"];
+  field("font").placeholder = messages.default;
+  repeat.replaceChildren(
+    ...["none", "daily", "weekly", "monthly", "yearly"].map(
+      (id) => new Option(messages[id], id),
+    ),
+  );
+}
+menu.onbeforetoggle = (event) => {
+  if (event.newState !== "open") return;
+  form.hidden = snapshot.invalid || !!snapshot.conflict;
+  field("tags").value = snapshot.tags?.join(", ") ?? "";
+  field("font").value = snapshot.font ?? "";
+  field("lock").checked = snapshot.locked;
+  field("alarm").value = snapshot.alarm?.at ?? "";
+  repeat.value = snapshot.alarm?.repeat ?? "none";
+  for (const el of [field("tags"), field("font"), field("alarm"), repeat])
+    el.disabled = snapshot.locked;
+};
+form.onsubmit = (event) => {
+  event.preventDefault();
+  publish();
+  let at = field("alarm").value;
+  if (at.length === 16) at += ":00";
+  const props = {
+    tags: [
+      ...new Set(
+        field("tags")
+          .value.split(",")
+          .map((t) => t.trim())
+          .filter(Boolean),
+      ),
+    ],
+    font: field("font").value.trim() || null,
+    readonly: field("lock").checked,
+    at: at || null,
+    repeat: repeat.value,
+  };
+  void invoke("change", { props })
+    .then(() => menu.hidePopover())
+    .catch(report);
+};
+for (const kind of ["manager", "settings"])
+  button(kind).onclick = () => {
+    menu.hidePopover();
+    void invoke("open_panel", { kind }).catch(report);
+  };
+button("to-trash").onclick = () => {
+  publish();
+  menu.hidePopover();
+  void invoke("trash").catch(report);
+};
+button("conceal").onclick = button("reveal").onclick = () => {
+  publish();
+  menu.hidePopover();
+  const hidden = !note.content_hidden;
+  void invoke("conceal", { hidden })
+    .then(() => {
+      note.content_hidden = hidden;
+      if (hidden) {
+        view?.destroy();
+        view = undefined;
+      }
+      display();
+    })
+    .catch(report);
+};
+async function attach(file?: File) {
+  if (snapshot.readonly || note.content_hidden || note.folded) return;
+  let paste: number[] | null = null;
+  if (file) {
+    const bitmap = await createImageBitmap(file);
+    const canvas = document.createElement("canvas");
+    canvas.width = bitmap.width;
+    canvas.height = bitmap.height;
+    canvas.getContext("2d")!.drawImage(bitmap, 0, 0);
+    bitmap.close();
+    const blob = await new Promise<Blob>((resolve, reject) =>
+      canvas.toBlob((b) => (b ? resolve(b) : reject())),
+    );
+    paste = Array.from(new Uint8Array(await blob.arrayBuffer()));
+  }
+  const link = await invoke<string | null>("attach", { paste });
+  if (link && view && !snapshot.readonly) {
+    view.dispatch(view.state.replaceSelection(link));
+    view.focus();
+  }
+}
+button("attach").onclick = () => {
+  menu.hidePopover();
+  void attach().catch(report);
+};
+editor.addEventListener(
+  "paste",
+  (event) => {
+    const image = Array.from(event.clipboardData?.files ?? []).find((f) =>
+      f.type.startsWith("image/"),
+    );
+    if (!image) return;
+    event.preventDefault();
+    event.stopPropagation();
+    void attach(image).catch(report);
+  },
+  true,
+);
 button("new").onclick = () => void invoke("new_note").catch(report);
 button("hide").onclick = () => {
   publish();
@@ -158,7 +313,9 @@ document.addEventListener(
   (event) => {
     if (
       (event.ctrlKey || event.metaKey) &&
-      event.code === "KeyE" &&
+      event.code === "Key" + snapshot.settings.keys[3] &&
+      !event.altKey &&
+      !event.shiftKey &&
       !event.isComposing
     ) {
       event.preventDefault();
@@ -184,13 +341,13 @@ title.onmousedown = (event) => {
   };
 };
 for (const choice of ["first", "second", "both"]) {
-  button(choice).textContent = messages[choice];
   button(choice).onclick = () => {
     const versions = snapshot.conflict?.versions;
     void invoke("resolve", { choice, versions }).catch(report);
   };
 }
 function display() {
+  translate();
   alertBox.hidden = true;
   if (snapshot.invalid) warn(messages.invalid);
   else if (snapshot.readonly && !snapshot.conflict) warn(messages.readonly);
@@ -199,15 +356,31 @@ function display() {
   focusEditor();
 }
 await listen("storage-error", () => warn(messages["storage-error"]));
-await listen("storage-change", async () => {
+let pending = false;
+async function refresh() {
   const latest = await invoke<Snapshot>("initialize");
-  if (composing) return;
+  if (!latest) return;
+  if (composing) {
+    pending = true;
+    return;
+  }
+  Object.assign(messages, latest.messages);
   view?.destroy();
   view = undefined;
   snapshot = latest;
   Object.assign(note, latest.note);
   display();
-});
+}
+await listen("storage-change", refresh);
+await listen("preferences", refresh);
+editor.addEventListener("compositionend", () =>
+  setTimeout(() => {
+    if (pending) {
+      pending = false;
+      void refresh().catch(report);
+    }
+  }, 0),
+);
 display();
 await invoke("ready");
 requestAnimationFrame(() =>

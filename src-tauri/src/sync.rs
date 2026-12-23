@@ -19,7 +19,11 @@ pub fn wake(win: &WebviewWindow) {
 }
 
 pub fn rescan(win: &WebviewWindow) {
-    if let Some(sender) = win.try_state::<Sender<Signal>>() {
+    scan_now(win.app_handle());
+}
+
+pub fn scan_now(app: &AppHandle) {
+    if let Some(sender) = app.try_state::<Sender<Signal>>() {
         let _ = sender.send(Signal::Scan);
     }
 }
@@ -59,7 +63,7 @@ fn refresh(app: &AppHandle, ids: Vec<String>) -> tauri::Result<()> {
         }
         if let Some(win) = app.get_webview_window(&id) {
             if note.is_some() {
-                win.emit("storage-change", ())?;
+                win.emit_to(&id, "storage-change", ())?;
             } else {
                 win.destroy()?;
             }
@@ -75,12 +79,14 @@ fn process(app: &AppHandle, scan: bool) -> Result<Option<Instant>> {
     let mut notes = state.notes.lock().unwrap();
     let store = state.store.as_ref().unwrap().lock().unwrap();
     let mut changed = Vec::new();
+    let mut indexed = false;
     let mut deadline = None;
     for (id, note) in notes.iter_mut() {
         if let Some(at) = note.dirty.filter(|_| !note.composing) {
             let due = at + Duration::from_millis(500);
             if due <= Instant::now() {
                 store.flush(id, note)?;
+                indexed = true;
                 if note.conflict.is_some() {
                     changed.push(id.clone());
                 }
@@ -94,6 +100,9 @@ fn process(app: &AppHandle, scan: bool) -> Result<Option<Instant>> {
     }
     drop(store);
     drop(notes);
+    if indexed || scan || !changed.is_empty() {
+        app.emit_to("manager", "library-change", ())?;
+    }
     if !changed.is_empty() {
         changed.sort();
         changed.dedup();
@@ -132,6 +141,7 @@ pub fn watch(app: &AppHandle) -> Result<()> {
         }
     })?;
     watcher.watch(&root.join("notes"), RecursiveMode::NonRecursive)?;
+    watcher.watch(&root.join("trash"), RecursiveMode::NonRecursive)?;
     let handle = app.clone();
     std::thread::spawn(move || {
         let _watcher = watcher;
@@ -167,6 +177,15 @@ pub fn watch(app: &AppHandle) -> Result<()> {
             }
         }
     });
+    let alarms = app.clone();
+    std::thread::spawn(move || loop {
+        match ring(&alarms) {
+            Ok(true) => continue,
+            Ok(false) => {}
+            Err(e) => report(&alarms, e),
+        }
+        std::thread::park_timeout(Duration::from_secs(5));
+    });
     let handle = app.clone();
     std::thread::spawn(move || loop {
         if let Err(e) = backup::daily(&root, &local) {
@@ -175,4 +194,35 @@ pub fn watch(app: &AppHandle) -> Result<()> {
         std::thread::park_timeout(Duration::from_secs(60));
     });
     Ok(())
+}
+
+fn ring(app: &AppHandle) -> Result<bool> {
+    let state = app.state::<Desktop>();
+    let store = state.store.as_ref().unwrap();
+    let due = {
+        let notes = state.notes.lock().unwrap();
+        store
+            .lock()
+            .unwrap()
+            .due(&notes, chrono::Local::now().naive_local())?
+    };
+    let Some((id, stamp, title)) = due else {
+        return Ok(false);
+    };
+    let m = state.settings.lock().unwrap().messages();
+    let description = if title.is_empty() {
+        &m["alarm"]
+    } else {
+        &title
+    };
+    let result = rfd::MessageDialog::new()
+        .set_title(&m["alarm"])
+        .set_description(description)
+        .set_buttons(rfd::MessageButtons::OkCustom(m["ack"].clone()))
+        .show();
+    if result == rfd::MessageDialogResult::Cancel {
+        return Ok(false);
+    }
+    store.lock().unwrap().acknowledge(&id, &stamp)?;
+    Ok(true)
 }

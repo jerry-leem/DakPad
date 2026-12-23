@@ -5,6 +5,8 @@
 @end
 
 @implementation DakTile
+static unichar foldKey = 'e';
+void dak_fold_key(unsigned char key) { foldKey = key; }
 - (BOOL)acceptsFirstMouse:(NSEvent *)event {
   return YES;
 }
@@ -27,7 +29,12 @@
 
 - (BOOL)performKeyEquivalent:(NSEvent *)event {
   if ((event.modifierFlags & NSEventModifierFlagCommand) &&
-      event.keyCode == 14) {
+      !(event.modifierFlags &
+        (NSEventModifierFlagOption | NSEventModifierFlagShift |
+         NSEventModifierFlagControl)) &&
+      event.charactersIgnoringModifiers.length == 1 &&
+      [event.charactersIgnoringModifiers.lowercaseString characterAtIndex:0] ==
+          foldKey) {
     [self expand];
     return YES;
   }

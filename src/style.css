@@ -203,3 +203,118 @@ main {
   background: #283c48;
   color: white;
 }
+#menu {
+  margin-block: 38px auto;
+  margin-inline: auto 6px;
+  padding: 8px;
+  border: 1px solid #0002;
+  border-radius: 12px;
+  max-block-size: calc(100vh - 44px);
+  inline-size: min(310px, 95vw);
+  overflow: auto;
+  box-shadow: 0 4px 14px #0002;
+  color: #293642;
+}
+#menu button {
+  font: inherit;
+  font-size: 13px;
+  text-align: start;
+  padding: 8px;
+}
+#menu label {
+  display: block;
+  font-size: 13px;
+  margin-block-end: 8px;
+}
+#menu input:not([type="checkbox"]),
+#menu select {
+  inline-size: 100%;
+  min-inline-size: 0;
+  display: block;
+  margin-block-start: 3px;
+  padding: 5px;
+  border: 1px solid #d2d3d4;
+  border-radius: 5px;
+  background: white;
+  color: inherit;
+}
+#properties {
+  border-block: 1px solid #0002;
+  padding: 8px;
+}
+#menu #save,
+#cover button {
+  background: #283c48;
+  color: white;
+  inline-size: 100%;
+  text-align: center;
+}
+#cover {
+  margin: auto;
+  padding: 12px;
+  overflow: auto;
+  font-size: 13px;
+}
+#menu #to-trash {
+  color: #992f21;
+}
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.md-StrongEmphasis,
+.md-ATXHeading,
+.md-SetextHeading {
+  font-weight: 700;
+}
+.md-ATXHeading,
+.md-SetextHeading {
+  font-size: 1.22em;
+}
+.md-Emphasis {
+  font-style: italic;
+}
+.md-Strikethrough {
+  text-decoration: line-through;
+}
+.md-InlineCode,
+.md-CodeText {
+  font-family: monospace;
+  background: #0001;
+}
+.md-Blockquote {
+  border-inline-start: 3px solid #40361f80;
+  padding-inline-start: 6px;
+}
+.md-bullet {
+  font-size: 0;
+}
+.md-bullet::before {
+  content: "•";
+  font-size: 15px;
+}
+.md-link {
+  color: #124b70;
+  font: inherit;
+  text-decoration: underline;
+  padding: 0;
+  max-inline-size: 100%;
+  overflow-wrap: anywhere;
+}
+.md-link img {
+  max-inline-size: 100%;
+  max-block-size: 180px;
+  vertical-align: middle;
+}
+#title {
+  min-inline-size: 8px;
+}
+@media (max-width: 270px) {
+  header button {
+    padding: 4px;
+  }
+  header {
+    gap: 0;
+    padding-inline: 3px;
+  }
+}

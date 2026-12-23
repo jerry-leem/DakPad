@@ -10,6 +10,9 @@ use unicode_normalization::UnicodeNormalization;
 
 type Notes = BTreeMap<String, Note>;
 
+mod library;
+pub use library::*;
+
 pub struct Store {
     pub root: PathBuf,
     pub local: PathBuf,
@@ -45,6 +48,8 @@ impl Store {
                 folded INTEGER, always_on_top INTEGER, visible INTEGER, content_hidden INTEGER DEFAULT 0);
             CREATE TABLE IF NOT EXISTS note_index (
                 note_id TEXT PRIMARY KEY, path TEXT, title TEXT, mtime INTEGER, content_hash TEXT);
+            CREATE TABLE IF NOT EXISTS alarm_ack (
+                note_id TEXT PRIMARY KEY, alarm_at TEXT, acknowledged_at TEXT);
             CREATE VIRTUAL TABLE IF NOT EXISTS note_fts USING fts5(
                 note_id UNINDEXED, title, body, tags, tokenize='trigram');
         ")?;
@@ -86,21 +91,22 @@ impl Store {
 
     fn restore(&self, id: &str) -> Result<Note> {
         Ok(self.db.query_row(
-            "SELECT x,y,width,height,folded,always_on_top,visible FROM window_state WHERE note_id=?",
+            "SELECT x,y,width,height,folded,always_on_top,visible,content_hidden FROM window_state WHERE note_id=?",
             [id],|row| {
                 let x:Option<i32>=row.get(0)?;
                 let y:Option<i32>=row.get(1)?;
                 Ok(Note { position:x.zip(y), width:row.get(2)?,height:row.get(3)?,
-                    folded:row.get(4)?,pinned:row.get(5)?,visible:row.get(6)?,..Note::default() })
-            }).optional()?.unwrap_or_default())
+                    folded:row.get(4)?,pinned:row.get(5)?,visible:row.get(6)?,content_hidden:row.get(7)?,..Note::default() })
+            }).optional()?.unwrap_or_else(|| Note { visible: false, opened:false, ..Note::default() }))
     }
 
     fn window(&self, id: &str, note: &Note) -> Result<()> {
         self.db.execute(
-            "INSERT INTO window_state(note_id,x,y,width,height,folded,always_on_top,visible)
-            VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(note_id) DO UPDATE SET
+            "INSERT INTO window_state(note_id,x,y,width,height,folded,always_on_top,visible,content_hidden)
+            VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(note_id) DO UPDATE SET
             x=excluded.x,y=excluded.y,width=excluded.width,height=excluded.height,
-            folded=excluded.folded,always_on_top=excluded.always_on_top,visible=excluded.visible",
+            folded=excluded.folded,always_on_top=excluded.always_on_top,visible=excluded.visible,
+            content_hidden=excluded.content_hidden",
             params![
                 id,
                 note.position.map(|p| p.0),
@@ -109,7 +115,8 @@ impl Store {
                 note.height,
                 note.folded,
                 note.pinned,
-                note.visible
+                note.visible,
+                note.content_hidden
             ],
         )?;
         Ok(())
@@ -133,17 +140,24 @@ impl Store {
             .join(" ")
             .nfc()
             .collect::<String>();
-        let tx = self.db.unchecked_transaction()?;
-        tx.execute(
-            "INSERT OR REPLACE INTO note_index VALUES(?,?,?,?,?)",
+        let transaction = if self.db.is_autocommit() {
+            Some(self.db.unchecked_transaction()?)
+        } else {
+            None
+        };
+        self.db.execute(
+            "INSERT INTO note_index VALUES(?,?,?,?,?) ON CONFLICT(note_id) DO UPDATE SET
+             path=excluded.path,title=excluded.title,mtime=excluded.mtime,content_hash=excluded.content_hash",
             params![doc.id, doc.path.to_string_lossy(), title, mtime, doc.hash],
         )?;
-        tx.execute("DELETE FROM note_fts WHERE note_id=?", [&doc.id])?;
-        tx.execute(
-            "INSERT INTO note_fts VALUES(?,?,?,?)",
-            params![doc.id, title, body, tags],
+        self.db.execute(
+            "INSERT OR REPLACE INTO note_fts(rowid,note_id,title,body,tags)
+             SELECT rowid, note_id, ?, ?, ? FROM note_index WHERE note_id=?",
+            params![title, body, tags, doc.id],
         )?;
-        tx.commit()?;
+        if let Some(tx) = transaction {
+            tx.commit()?;
+        }
         Ok(())
     }
 
@@ -169,7 +183,10 @@ impl Store {
             self.index(note.disk.as_ref().unwrap())?;
             note.dirty = None;
         }
-        self.window(id, note)
+        if note.opened {
+            self.window(id, note)?;
+        }
+        Ok(())
     }
 
     pub fn scan(&self, notes: &mut Notes) -> Result<Vec<String>> {
@@ -218,6 +235,7 @@ impl Store {
         for id in &changed {
             notes.remove(id);
         }
+        let tx = self.db.unchecked_transaction()?;
         for (id, mut docs) in groups {
             let current = notes.get(&id);
             let previous = current.and_then(|n| n.disk.as_ref());
@@ -242,6 +260,7 @@ impl Store {
             note.text.clone_from(&first.text);
             note.color = first.color();
             if first.meta.is_null() || other.is_some() {
+                note.opened = true;
                 note.visible = true;
                 note.folded = false;
             }
@@ -250,6 +269,7 @@ impl Store {
             notes.insert(id.clone(), note);
             changed.push(id);
         }
+        tx.commit()?;
         Ok(changed)
     }
 
@@ -270,7 +290,8 @@ impl Store {
             Choice::First => (first.clone(), second),
             Choice::Second => (second.clone(), first),
             Choice::Both => {
-                second.fork(&self.root)?;
+                let copy = second.fork(&self.root)?;
+                self.window(&copy.id, note)?;
                 (first.clone(), second)
             }
         };

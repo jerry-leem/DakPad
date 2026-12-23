@@ -116,6 +116,14 @@ impl Document {
     }
 
     pub fn read(path: PathBuf) -> Result<Self> {
+        Self::load(path, true)
+    }
+
+    pub fn read_trash(path: PathBuf) -> Result<Self> {
+        Self::load(path, false)
+    }
+
+    fn load(path: PathBuf, import: bool) -> Result<Self> {
         let raw = fs::read(&path)?;
         let digest = hash(&raw);
         let source = String::from_utf8_lossy(&raw);
@@ -153,10 +161,10 @@ impl Document {
             meta,
             crlf,
         };
-        if missing_id || missing_date {
+        if import && (missing_id || missing_date) {
             ensure!(doc.write()?, "changed during import");
         }
-        if missing_id {
+        if import && missing_id {
             doc.canonicalize()?;
         }
         Ok(doc)

@@ -1,0 +1,145 @@
+.panel {
+  background: #fbfaf7;
+  color: #2b3541;
+  font-size: 14px;
+}
+.panel button,
+.panel select,
+.panel input,
+.panel form {
+  font: inherit;
+  color: inherit;
+}
+.panel button,
+.panel select,
+.panel input {
+  padding: 8px 10px;
+  border-radius: 8px;
+  white-space: nowrap;
+}
+.panel select,
+.panel input {
+  border: 1px solid #cdd2d3;
+  background: white;
+  min-inline-size: 0;
+}
+.panel .primary,
+.panel .primary:hover {
+  background: #263e50;
+  color: white;
+}
+.tools,
+.columns,
+.panel article,
+.panel label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.tools {
+  padding: 16px;
+  flex-wrap: wrap;
+  border-block-end: 1px solid #e4e3de;
+}
+.tools input {
+  flex: 1 1 128px;
+}
+.tools output,
+.panel h3,
+.panel small {
+  color: #606c74;
+  font-size: 12px;
+}
+.columns {
+  align-items: stretch;
+  flex: 1;
+  min-block-size: 0;
+}
+.panel nav {
+  background: #f2f0eb;
+  flex: 0 0 26%;
+  padding: 12px 8px;
+  overflow: auto;
+  max-inline-size: 210px;
+}
+.panel nav button {
+  display: block;
+  text-align: start;
+  inline-size: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-block-end: 3px;
+}
+.panel nav button[aria-pressed="true"] {
+  background: #ffe295;
+  color: #433016;
+  font-weight: 650;
+}
+.panel h3 {
+  margin: 20px 10px 9px;
+}
+.panel section {
+  overflow: auto;
+  flex: 1;
+  padding: 12px;
+  min-inline-size: 0;
+}
+.panel article {
+  padding: 13px 12px;
+  border-block-end: 1px solid #e7e5df;
+  border-radius: 7px;
+}
+.panel article[tabindex]:hover,
+.panel article:focus {
+  background: #fff1c9;
+  cursor: pointer;
+}
+.panel article div {
+  flex: 1;
+  min-inline-size: 0;
+}
+.panel strong,
+.panel small {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.panel small {
+  margin-block-start: 4px;
+}
+.panel article button:last-child,
+.panel form small {
+  color: #a53821;
+}
+.panel form {
+  padding: 24px;
+  overflow: auto;
+}
+.panel label {
+  justify-content: space-between;
+  margin-block: 6px;
+}
+.panel h2 {
+  font-size: 16px;
+  margin-block: 20px 8px;
+}
+.panel form button {
+  margin-block-start: 16px;
+  inline-size: 100%;
+}
+.panel [role="alert"]:empty {
+  display: none;
+}
+@media (max-width: 520px) {
+  .panel article {
+    flex-wrap: wrap;
+  }
+  .panel article div {
+    flex-basis: 100%;
+  }
+  .tools {
+    gap: 4px;
+    padding: 8px;
+  }
+}

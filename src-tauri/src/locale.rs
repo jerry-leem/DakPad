@@ -14,35 +14,10 @@ pub fn messages(lang: &str) -> BTreeMap<&'static str, String> {
         bundle
             .add_resource(FluentResource::try_new(source.into()).unwrap())
             .unwrap();
-        for key in [
-            "new",
-            "show",
-            "quit",
-            "pin",
-            "fold",
-            "expand",
-            "hide",
-            "empty",
-            "placeholder",
-            "editor",
-            "error",
-            "unsupported",
-            "color",
-            "yellow",
-            "blue",
-            "green",
-            "pink",
-            "purple",
-            "gray",
-            "folder",
-            "invalid",
-            "readonly",
-            "storage-error",
-            "conflict",
-            "first",
-            "second",
-            "both",
-        ] {
+        for key in source
+            .lines()
+            .filter_map(|line| line.split_once(" = ").map(|(key, _)| key))
+        {
             if let Some(pattern) = bundle.get_message(key).and_then(|msg| msg.value()) {
                 result.insert(
                     key,

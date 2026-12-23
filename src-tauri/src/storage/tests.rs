@@ -241,3 +241,88 @@ fn prototype_import_once_and_restore_window() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn normalized_search_tags_and_hidden_titles() -> Result<()> {
+    let (_base, store, mut notes, id) = setup()?;
+    let note = notes.get_mut(&id).unwrap();
+    edit(note, "한글검색\n회의록과 \"인용\"");
+    note.disk.as_mut().unwrap().meta["tags"] = yaml_serde::to_value(["업무", "정기모임"])?;
+    store.flush(&id, note)?;
+    let search = |q: &str, notes: &Notes| -> Result<serde_json::Value> {
+        let filter = serde_json::from_value(serde_json::json!({"query":q}))?;
+        Ok(serde_json::to_value(store.search(notes, filter)?)?)
+    };
+    for query in [
+        "회",
+        "회의",
+        "회의록",
+        "한글검색",
+        "한글검색",
+        "업무",
+        "정기모임",
+        "\"인용\"",
+    ] {
+        let page = search(query, &notes)?;
+        assert_eq!(page["total"], 1, "{query}");
+        assert_eq!(page["entries"][0]["title"], "한글검색");
+    }
+    assert_eq!(search("%_", &notes)?["total"], 0);
+    let note = notes.get_mut(&id).unwrap();
+    note.content_hidden = true;
+    store.flush(&id, note)?;
+    assert!(store.restore(&id)?.content_hidden);
+    assert_eq!(search("한글", &notes)?["entries"][0]["title"], "");
+    assert!(notes[&id].text.starts_with("한"));
+    Ok(())
+}
+
+#[test]
+fn past_alarm_is_acknowledged_once_per_pc_and_occurrence() -> Result<()> {
+    let (base, store, mut notes, id) = setup()?;
+    let note = notes.get_mut(&id).unwrap();
+    edit(note, "회의");
+    note.disk.as_mut().unwrap().meta["alarm"] =
+        yaml_serde::from_str("at: 2026-01-31T09:00:00\nrepeat: monthly")?;
+    store.flush(&id, note)?;
+    let now = "2026-03-01T10:00:00".parse()?;
+    let (_, stamp, title) = store.due(&notes, now)?.unwrap();
+    assert_eq!(stamp, "2026-02-28 09:00:00");
+    assert_eq!(title, "회의");
+    store.acknowledge(&id, &stamp)?;
+    let (local, root) = (store.local.clone(), store.root.clone());
+    drop(store);
+    let mut reopened = Store::open(local, root.clone())?;
+    let mut restored = Notes::new();
+    reopened.start(&mut restored)?;
+    assert!(reopened.due(&restored, now)?.is_none());
+    assert!(reopened
+        .due(&restored, "2026-03-31T09:00:00".parse()?)?
+        .is_some());
+    let other = Store::open(base.path().join("other"), root)?;
+    assert!(other.due(&restored, now)?.is_some());
+    Ok(())
+}
+
+#[test]
+fn trash_restore_and_delete_keep_attachments_until_purge() -> Result<()> {
+    let (_base, store, mut notes, id) = setup()?;
+    let dir = store.root.join("attachments").join(&id);
+    fs::create_dir(&dir)?;
+    fs::write(dir.join("a.txt"), "hello")?;
+    edit(notes.get_mut(&id).unwrap(), "저장 전 본문");
+    for permanent in [false, true] {
+        store.trash(&id, notes.get_mut(&id).unwrap())?;
+        notes.remove(&id);
+        assert_eq!(fs::read_to_string(dir.join("a.txt"))?, "hello");
+        let filter = serde_json::from_value(serde_json::json!({"trash":true}))?;
+        let page = serde_json::to_value(store.search(&notes, filter)?)?;
+        assert_eq!(page["entries"][0]["title"], "저장 전 본문");
+        assert!(store.handle_trash("../notes", true).is_err());
+        store.handle_trash(&id, permanent)?;
+        store.scan(&mut notes)?;
+        assert_eq!(notes.contains_key(&id), !permanent);
+        assert_eq!(dir.try_exists()?, !permanent);
+    }
+    Ok(())
+}
