@@ -93,7 +93,9 @@ Mac에서 `cargo-xwin` 0.25.0으로 Windows x64(MSVC) 앱과 시험 실행 파�
 
 2026-12-24 자동 업데이트(시작 시와 하루마다 확인, 승인 후 설치)를 추가하고 서명 키를 `~/.tauri/dakpad.key`에 만들었다. 컴파일까지만 확인했다. 실제 업데이트는 두 번째 릴리스가 있어야 시험할 수 있다.
 
-2026-12-24 v0.1.0 설치 파일(Windows NSIS, macOS DMG, Linux deb·AppImage)을 로컬에서 빌드해 GitHub 초안 릴리스에 올렸다. 사용자 승인으로 같은 날 공개했고, `latest.json`과 내려받기 주소의 응답(200)을 확인했다. Linux x86_64는 Mac의 Docker 에뮬레이션에서 빌드했고 시험 72개와 가상 화면에서의 설치·시작·제거를 확인했다. 이 환경에서는 `linuxdeploy`를 직접 실행해야 AppImage가 만들어진다. Windows·macOS 설치 파일의 설치와 실행은 미검증이다.
+2026-12-24 v0.1.0 설치 파일(Windows NSIS, macOS DMG, Linux deb·AppImage)을 로컬에서 빌드해 GitHub 초안 릴리스에 올렸다. 사용자 승인으로 같은 날 공개했고, `latest.json`과 내려받기 주소의 응답(200)을 확인했다. Linux x86_64는 Mac의 Docker 에뮬레이션에서 빌드했고 시험 72개와 가상 화면에서의 설치·시작·제거를 확인했다. 이 환경에서는 `linuxdeploy`를 직접 실행해야 AppImage가 만들어진다. Windows·macOS 설치 파일의 설치와 실행은 이때 확인하지 않았다.
+
+2026-12-24 공개한 v0.1.0 DMG(Apple Silicon)를 macOS 27.2.1에 설치했다. DMG 해시가 릴리스 값과 같고 `codesign --verify --deep --strict`를 통과했다. `spctl`은 ad-hoc 서명이라 거부한다. `gh`로 받아 격리 속성이 없었으므로 Gatekeeper 경고와 "그래도 열기" 절차는 미검증이다. 첫 실행의 폴더 선택창을 확인했고, 저장 폴더는 설정 파일로 임시 폴더를 지정했다. 새 메모에 접근성 값 설정으로 넣은 한글이 파일에 저장되고 재실행 뒤에도 남았다. 실제 키 입력, 접기, 트레이, 단축키, 업데이트 확인은 이번에 시험하지 않았다.
 
 ## 결정 사항과 조사
 
@@ -109,4 +111,4 @@ Mac에서 `cargo-xwin` 0.25.0으로 Windows x64(MSVC) 앱과 시험 실행 파�
 
 ## 다음 세션
 
-`git status -sb`와 이 문서를 확인한다. 실제 두 PC와 Dropbox에서 오프라인 편집 후 자동 동기화와 첨부 열기를 확인한다. 집의 Windows PC에서 [Windows 시험](docs/windows-test.md)의 결과 표를 채운다. Linux는 [수동 시험](docs/manual-test.md)의 남은 항목과 성능, 3단계 관리기·검색·알람 등 화면 시험이 남았다. 명세 0절에 따라 사용자 지시 전에는 4단계 배포를 시작하지 않는다.
+`git status -sb`와 이 문서를 확인한다. 실제 두 PC와 Dropbox에서 오프라인 편집 후 자동 동기화와 첨부 열기를 확인한다. 집의 Windows PC에서 [Windows 시험](docs/windows-test.md)의 결과 표를 채운다. Linux는 [수동 시험](docs/manual-test.md)의 남은 항목과 성능, 3단계 관리기·검색·알람 등 화면 시험이 남았다. Windows 메모리를 네이티브 타일로 바꾼 코드로 다시 잰다(이전 측정은 500MB 기준 불합격). Windows 설치 파일의 설치·실행을 확인한다. 자동 업데이트는 두 번째 릴리스에서 시험한다.
