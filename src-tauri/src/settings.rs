@@ -13,6 +13,9 @@ pub struct Settings {
     keys: [String; 4],
     #[serde(skip_deserializing)]
     failed: Vec<usize>,
+    /// 다른 PC에서 메모 받기. 기본으로 꺼져 있다.
+    #[serde(default)]
+    pub receive: bool,
 }
 
 impl Settings {
@@ -36,6 +39,7 @@ impl Settings {
             .into(),
             keys: ["N", "M", "F", "E"].map(String::from),
             failed: vec![],
+            receive: false,
         })
     }
 
@@ -169,6 +173,9 @@ pub fn configure(
         use std::io::Write;
         tmp.write_all(&data).map_err(|e| e.to_string())?;
         tmp.persist(path).map_err(|e| e.to_string())?;
+    }
+    if state.store.is_some() {
+        crate::transfer::apply(&app, settings.receive).map_err(|e| e.to_string())?;
     }
     settings.register(&app);
     let messages = settings.messages();

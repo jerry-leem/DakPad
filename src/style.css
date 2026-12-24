@@ -318,3 +318,9 @@ button:disabled {
     padding-inline: 3px;
   }
 }
+#send-dialog input,
+#send-dialog button {
+  display: block;
+  inline-size: 100%;
+  margin-block-end: 0.3rem;
+}

@@ -4,7 +4,12 @@ import { listen } from "@tauri-apps/api/event";
 import "./panels.css";
 
 type Preferences = {
-  settings: { language: string; keys: string[]; failed: number[] };
+  settings: {
+    language: string;
+    keys: string[];
+    receive: boolean;
+    failed: number[];
+  };
   messages: Record<string, string>;
   mac: boolean;
 };
@@ -75,9 +80,19 @@ function settings() {
     }
     return field;
   });
+  const receive = document.createElement("input");
+  receive.type = "checkbox";
+  receive.checked = prefs.settings.receive;
+  const receiveLabel = document.createElement("label");
+  receiveLabel.append(receive, m["receive-setting"]);
+  form.append(receiveLabel);
   const save = action(m.save, async () => {
     await invoke("configure", {
-      settings: { language: lang.value, keys: fields.map((f) => f.value) },
+      settings: {
+        language: lang.value,
+        keys: fields.map((f) => f.value),
+        receive: receive.checked,
+      },
     });
   });
   save.className = "primary";

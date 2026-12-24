@@ -18,6 +18,7 @@ mod storage;
 mod sync;
 #[cfg(windows)]
 mod tile_windows;
+mod transfer;
 
 use notes::{clamp_position, Color, Desktop, Note};
 use std::{fs, path::PathBuf, time::Instant};
@@ -458,6 +459,8 @@ fn main() {
             actions::from_trash,
             actions::conceal,
             actions::import_hmd,
+            transfer::peers,
+            transfer::send_note,
             actions::open_panel,
             settings::preferences,
             settings::configure,
@@ -501,8 +504,15 @@ fn main() {
                 .filter(|(_, n)| n.visible)
                 .map(|(id, n)| (id.clone(), n.clone()))
                 .collect();
+            let receive = desktop.settings.lock().unwrap().receive;
             app.manage(desktop);
+            app.manage(transfer::Network::default());
             settings::setup(app.handle())?;
+            if receive {
+                if let Err(e) = transfer::apply(app.handle(), true) {
+                    sync::report(app.handle(), e);
+                }
+            }
             sync::watch(app.handle())?;
             if initial.is_empty() {
                 settings::panel(app.handle(), "manager")?;

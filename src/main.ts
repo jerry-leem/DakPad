@@ -178,6 +178,9 @@ function translate() {
     "manager",
     "settings",
     "attach",
+    "send",
+    "send-address",
+    "close-send",
     "conceal",
     "reveal",
     "save",
@@ -188,6 +191,7 @@ function translate() {
   ])
     button(id).textContent = messages[id];
   cover.querySelector("p")!.textContent = messages.privacy;
+  field("address").placeholder = messages.address;
   field("tags").placeholder = messages["tag-hint"];
   field("font").placeholder = messages.default;
   repeat.replaceChildren(
@@ -240,6 +244,43 @@ button("to-trash").onclick = () => {
   menu.hidePopover();
   void invoke("trash").catch(report);
 };
+const sendDialog = document.querySelector<HTMLDialogElement>("#send-dialog")!;
+const peerList = document.querySelector<HTMLElement>("#peers")!;
+const sendStatus = document.querySelector<HTMLOutputElement>("#send-status")!;
+async function send(addr: string) {
+  if (!addr.trim()) return;
+  publish();
+  sendStatus.textContent = messages.sending;
+  try {
+    await invoke("send_note", { addr });
+    sendStatus.textContent = messages.sent;
+  } catch (error) {
+    console.error(error);
+    sendStatus.textContent = messages["send-failed"];
+  }
+}
+button("send").onclick = async () => {
+  menu.hidePopover();
+  publish();
+  peerList.replaceChildren();
+  sendStatus.textContent = messages.searching;
+  sendDialog.showModal();
+  const found = await invoke<{ name: string; addr: string }[]>("peers").catch(
+    (error) => {
+      console.error(error);
+      return [];
+    },
+  );
+  sendStatus.textContent = found.length ? "" : messages["no-peers"];
+  for (const peer of found) {
+    const item = document.createElement("button");
+    item.textContent = `${peer.name} (${peer.addr})`;
+    item.onclick = () => void send(peer.addr);
+    peerList.append(item);
+  }
+};
+button("send-address").onclick = () => void send(field("address").value);
+button("close-send").onclick = () => sendDialog.close();
 button("conceal").onclick = button("reveal").onclick = () => {
   publish();
   menu.hidePopover();
