@@ -33,3 +33,7 @@ ulid = "=3.0.0"
 unicode-normalization = "=0.1.26"
 yaml_serde = "=0.10.7"
 zip = { version = "=9.10.1", default-features = false, features = ["deflate"] }
+rustls = { version = "=0.23.49", default-features = false, features = ["ring", "std"] }
+rcgen = { version = "=0.14.12", default-features = false, features = ["ring", "crypto"] }
+getrandom = "=0.4.4"
+mdns-sd = "=0.23.1"
