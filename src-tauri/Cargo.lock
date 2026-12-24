@@ -643,6 +643,7 @@ dependencies = [
  "tempfile",
  "ulid",
  "unicode-normalization",
+ "windows-sys 0.61.2",
  "yaml_serde",
  "zip",
 ]

@@ -11,6 +11,8 @@ mod notes;
 mod settings;
 mod storage;
 mod sync;
+#[cfg(windows)]
+mod tile_windows;
 
 use notes::{clamp_position, Color, Desktop, Note};
 use std::{fs, path::PathBuf, time::Instant};
@@ -19,21 +21,34 @@ use tauri::{
     WebviewWindowBuilder, WindowEvent,
 };
 
-#[cfg(target_os = "macos")]
+// Windows deadlocks if a webview is created inside an event handler.
+pub fn defer(app: &AppHandle, f: impl FnOnce(&AppHandle) -> tauri::Result<()> + Send + 'static) {
+    let app = app.clone();
+    let run = move || {
+        if let Err(e) = f(&app) {
+            sync::report(&app, e)
+        }
+    };
+    #[cfg(windows)]
+    std::thread::spawn(run);
+    #[cfg(not(windows))]
+    run();
+}
+
+#[cfg(any(target_os = "macos", windows))]
 fn open_tile(app: &AppHandle, label: &str, note: &Note) -> tauri::Result<()> {
-    use std::ffi::c_void;
     let side = geometry::side_at(app, note.position)?;
-    unsafe extern "C" {
-        fn dak_install_tile(window: *mut c_void, rgb: u32);
-    }
     let win = tauri::window::WindowBuilder::new(app, format!("tile-{label}"))
         .title(app.config().product_name.as_deref().unwrap_or_default())
         .decorations(false)
         .resizable(false)
         .visible(false)
         .inner_size(side, side)
-        .always_on_top(note.pinned)
-        .build()?;
+        .always_on_top(note.pinned);
+    // Without a minimum size Windows widens small windows; the shadow adds a border.
+    #[cfg(windows)]
+    let win = win.min_inner_size(side, side).shadow(false);
+    let win = win.build()?;
     let rgb = match note.color {
         Color::Yellow => 0xffdf86,
         Color::Green => 0xabe4be,
@@ -42,8 +57,20 @@ fn open_tile(app: &AppHandle, label: &str, note: &Note) -> tauri::Result<()> {
         Color::Purple => 0xd4bafa,
         Color::Gray => 0xd2d8df,
     };
-    // The native handle is borrowed only for this synchronous AppKit call on the main thread.
-    unsafe { dak_install_tile(win.ns_window()?, rgb) };
+    #[cfg(target_os = "macos")]
+    {
+        unsafe extern "C" {
+            fn dak_install_tile(window: *mut std::ffi::c_void, rgb: u32);
+        }
+        // The native handle is borrowed only for this synchronous AppKit call on the main thread.
+        unsafe { dak_install_tile(win.ns_window()?, rgb) };
+    }
+    #[cfg(windows)]
+    {
+        // A window can only be subclassed from the thread that owns it.
+        let hwnd = win.hwnd()?.0 as usize;
+        app.run_on_main_thread(move || unsafe { tile_windows::install(hwnd as _, rgb) })?;
+    }
     restore(&win, label, note)?;
     win.show()?;
     win.set_focus()
@@ -102,7 +129,7 @@ fn restore(win: &tauri::Window, label: &str, note: &Note) -> tauri::Result<()> {
 }
 
 fn open(app: &AppHandle, label: &str, note: &Note) -> tauri::Result<()> {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     if note.folded {
         return open_tile(app, label, note);
     }
@@ -242,7 +269,8 @@ fn pin(window: WebviewWindow, state: State<Desktop>, pinned: bool) -> tauri::Res
     Ok(())
 }
 
-#[tauri::command]
+#[cfg_attr(windows, tauri::command(async))]
+#[cfg_attr(not(windows), tauri::command)]
 fn fold(window: WebviewWindow, state: State<Desktop>, folded: bool) -> tauri::Result<()> {
     let pos = window.outer_position().ok();
     let note = {
@@ -255,7 +283,7 @@ fn fold(window: WebviewWindow, state: State<Desktop>, folded: bool) -> tauri::Re
         next.folded = folded;
         next
     };
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     {
         if !folded {
             return Ok(());
@@ -269,7 +297,7 @@ fn fold(window: WebviewWindow, state: State<Desktop>, folded: bool) -> tauri::Re
         state.save(Some(window.label()))?;
         window.destroy()
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
     {
         use tauri::LogicalSize;
         let side = geometry::side_at(window.app_handle(), note.position)?;
@@ -282,13 +310,8 @@ fn fold(window: WebviewWindow, state: State<Desktop>, folded: bool) -> tauri::Re
             LogicalSize::new(220., 120.)
         };
         window.set_min_size(Some(min))?;
-        #[cfg(target_os = "linux")]
         window.set_max_size(folded.then_some(min))?;
         window.set_size(LogicalSize::new(note.width(side), note.height(side)))?;
-        #[cfg(not(target_os = "linux"))]
-        if folded {
-            window.set_resizable(false)?;
-        }
         restore(
             &window.get_window(window.label()).unwrap(),
             window.label(),
@@ -304,7 +327,7 @@ fn fold(window: WebviewWindow, state: State<Desktop>, folded: bool) -> tauri::Re
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 fn expand(tile: &tauri::Window, label: &str, state: &Desktop) -> tauri::Result<()> {
     let mut note = state.notes.lock().unwrap()[label].clone();
     let pos = tile.outer_position()?;
@@ -403,9 +426,7 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
             if app.try_state::<Desktop>().is_some() {
-                if let Err(e) = settings::panel(app, "manager") {
-                    sync::report(app, e)
-                }
+                defer(app, |app| settings::panel(app, "manager"));
             }
         }))
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
@@ -513,11 +534,12 @@ fn main() {
                 }
                 WindowEvent::CloseRequested { api, .. } => {
                     api.prevent_close();
-                    #[cfg(target_os = "macos")]
+                    #[cfg(any(target_os = "macos", windows))]
                     if window.label().starts_with("tile-") {
-                        if let Err(e) = expand(window, label, &state) {
-                            eprintln!("{e}");
-                        }
+                        let (tile, id) = (window.clone(), label.to_string());
+                        defer(window.app_handle(), move |_| {
+                            expand(&tile, &id, &tile.state())
+                        });
                         return;
                     }
                     if let Some(win) = window.get_webview_window(window.label()) {

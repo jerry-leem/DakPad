@@ -64,14 +64,11 @@ impl Settings {
                 || shortcuts
                     .on_shortcut(combo.as_str(), move |app, _, event| {
                         if event.state == ShortcutState::Pressed {
-                            let result = match i {
+                            crate::defer(app, move |app| match i {
                                 0 => crate::create(app),
                                 1 => crate::toggle_all(app),
                                 _ => panel(app, "manager"),
-                            };
-                            if let Err(e) = result {
-                                sync::report(app, e)
-                            }
+                            });
                         }
                     })
                     .is_err()
@@ -86,6 +83,8 @@ impl Settings {
             }
             unsafe { dak_fold_key(self.keys[3].as_bytes()[0].to_ascii_lowercase()) };
         }
+        #[cfg(windows)]
+        crate::tile_windows::set_fold_key(self.keys[3].as_bytes()[0].to_ascii_lowercase());
     }
 }
 
@@ -128,20 +127,18 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
         .icon(app.default_window_icon().unwrap().clone())
         .menu(&menu)
         .on_menu_event(|app, event| {
-            let result = match event.id.as_ref() {
+            let id = event.id.as_ref().to_string();
+            crate::defer(app, move |app| match id.as_str() {
                 "new" => crate::create(app),
                 "show" => crate::show_all(app),
                 "hide-all" => crate::hide_all(app),
-                "manager" | "settings" => panel(app, event.id.as_ref()),
+                "manager" | "settings" => panel(app, &id),
                 "quit" => {
                     app.exit(0);
                     Ok(())
                 }
                 _ => Ok(()),
-            };
-            if let Err(e) = result {
-                sync::report(app, e)
-            }
+            });
         })
         .build(app)?;
     app.manage(items);
