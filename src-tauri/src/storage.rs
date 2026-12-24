@@ -60,14 +60,7 @@ impl Store {
         let prototype = self.local.join("prototype.json");
         let marker = self.local.join("imported.json");
         if prototype.try_exists()? && !marker.try_exists()? {
-            let old: Notes = serde_json::from_slice(&fs::read(prototype)?)?;
-            let mut imported = BTreeMap::new();
-            for (key, mut note) in old {
-                let id = new_id();
-                self.create(&id, &mut note)?;
-                imported.insert(key, id);
-            }
-            atomic(&marker, &serde_json::to_vec(&imported)?, None)?;
+            self.import_prototype(&prototype, &marker)?;
         }
         self.db
             .execute_batch("DELETE FROM note_index; DELETE FROM note_fts;")?;
@@ -78,6 +71,43 @@ impl Store {
             self.create(&id, &mut note)?;
             notes.insert(id, note);
         }
+        Ok(())
+    }
+
+    fn import_prototype(
+        &self,
+        prototype: &std::path::Path,
+        marker: &std::path::Path,
+    ) -> Result<()> {
+        let Ok(old) = serde_json::from_slice::<Notes>(&fs::read(prototype)?) else {
+            // A damaged file must not stop the app. Keep its bytes for recovery.
+            fs::rename(prototype, prototype.with_extension("json.damaged"))?;
+            return Ok(());
+        };
+        // IDs are saved first, so a retry after a failure does not duplicate notes.
+        let plan = self.local.join("importing.json");
+        let ids: BTreeMap<String, String> = if plan.try_exists()? {
+            serde_json::from_slice(&fs::read(&plan)?)?
+        } else {
+            let ids = old.keys().map(|key| (key.clone(), new_id())).collect();
+            atomic(&plan, &serde_json::to_vec(&ids)?, None)?;
+            ids
+        };
+        for (key, mut note) in old {
+            let Some(id) = ids.get(&key) else { continue };
+            if self
+                .root
+                .join("notes")
+                .join(format!("{id}.md"))
+                .try_exists()?
+            {
+                self.window(id, &note)?;
+            } else {
+                self.create(id, &mut note)?;
+            }
+        }
+        atomic(marker, &serde_json::to_vec(&ids)?, None)?;
+        fs::remove_file(plan)?;
         Ok(())
     }
 
@@ -286,19 +316,30 @@ impl Store {
                 && matches_hash(&second.path, &second.hash)?,
             "conflict changed"
         );
+        let mut forked = None;
         let (mut keep, discard) = match choice {
             Choice::First => (first.clone(), second),
             Choice::Second => (second.clone(), first),
             Choice::Both => {
                 let copy = second.fork(&self.root)?;
                 self.window(&copy.id, note)?;
+                forked = Some(copy);
                 (first.clone(), second)
             }
         };
-        ensure!(
-            matches_hash(&discard.path, &discard.hash)? && matches_hash(&keep.path, &keep.hash)?,
-            "changed before resolution"
-        );
+        if !(matches_hash(&discard.path, &discard.hash)? && matches_hash(&keep.path, &keep.hash)?) {
+            // The user has to choose again, so the copy made for this choice is removed.
+            if let Some(copy) = forked {
+                let files = self.root.join("attachments").join(&copy.id);
+                if files.try_exists()? {
+                    fs::remove_dir_all(files)?;
+                }
+                fs::remove_file(&copy.path)?;
+                self.db
+                    .execute("DELETE FROM window_state WHERE note_id=?", [&copy.id])?;
+            }
+            anyhow::bail!("changed before resolution");
+        }
         fs::remove_file(&discard.path)?;
         keep.canonicalize()?;
         Ok(())

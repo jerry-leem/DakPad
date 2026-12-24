@@ -178,10 +178,11 @@ impl Store {
         ensure!(fs::symlink_metadata(&attachments)?.is_dir());
         let files = attachments.join(id);
         ensure!(matches_hash(&doc.path, &doc.hash)? && !files.is_symlink());
+        // The note goes first: if this fails, its attachments are still there.
+        fs::remove_file(doc.path)?;
         if files.try_exists()? {
             fs::remove_dir_all(files)?;
         }
-        fs::remove_file(doc.path)?;
         self.db
             .execute("DELETE FROM window_state WHERE note_id=?", [id])?;
         self.db

@@ -397,3 +397,60 @@ fn trash_restore_and_delete_keep_attachments_until_purge() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn prototype_import_retry_and_damaged_file() -> Result<()> {
+    let base = tempdir()?;
+    let root = base.path().join("vault");
+    fs::create_dir(&root)?;
+    let mut store = Store::open(base.path().join("local"), root)?;
+    let legacy = store.local.join("prototype.json");
+    let marker = store.local.join("imported.json");
+    let old = BTreeMap::from([("note-0", Note::default()), ("note-1", Note::default())]);
+    fs::write(&legacy, serde_json::to_vec(&old)?)?;
+    let mut notes = Notes::new();
+    store.start(&mut notes)?;
+    // As if the first run stopped after creating one note.
+    let ids: BTreeMap<String, String> = serde_json::from_slice(&fs::read(&marker)?)?;
+    fs::remove_file(
+        store
+            .root
+            .join("notes")
+            .join(format!("{}.md", ids["note-1"])),
+    )?;
+    fs::rename(&marker, store.local.join("importing.json"))?;
+    let mut notes = Notes::new();
+    store.start(&mut notes)?;
+    assert_eq!(notes.keys().collect::<Vec<_>>().len(), 2);
+    assert!(ids.values().all(|id| notes.contains_key(id)));
+
+    fs::remove_file(&marker)?;
+    fs::write(&legacy, b"{broken")?;
+    let mut notes = Notes::new();
+    store.start(&mut notes)?;
+    assert_eq!(notes.len(), 2);
+    assert_eq!(
+        fs::read(store.local.join("prototype.json.damaged"))?,
+        b"{broken"
+    );
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn failed_purge_keeps_attachments() -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let (_base, store, mut notes, id) = setup()?;
+    let files = store.root.join("attachments").join(&id);
+    fs::create_dir_all(&files)?;
+    fs::write(files.join("a.txt"), b"a")?;
+    store.trash(&id, notes.get_mut(&id).unwrap())?;
+    notes.remove(&id);
+    let trash = store.root.join("trash");
+    fs::set_permissions(&trash, fs::Permissions::from_mode(0o500))?;
+    let result = store.handle_trash(&id, true);
+    fs::set_permissions(&trash, fs::Permissions::from_mode(0o700))?;
+    assert!(result.is_err());
+    assert_eq!(fs::read(files.join("a.txt"))?, b"a");
+    Ok(())
+}

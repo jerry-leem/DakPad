@@ -215,14 +215,12 @@ fn ring(app: &AppHandle) -> Result<bool> {
     } else {
         &title
     };
-    let result = rfd::MessageDialog::new()
+    // Closing the dialog also counts as seen; otherwise it reappears every few seconds.
+    rfd::MessageDialog::new()
         .set_title(&m["alarm"])
         .set_description(description)
         .set_buttons(rfd::MessageButtons::OkCustom(m["ack"].clone()))
         .show();
-    if result == rfd::MessageDialogResult::Cancel {
-        return Ok(false);
-    }
     store.lock().unwrap().acknowledge(&id, &stamp)?;
     Ok(true)
 }
