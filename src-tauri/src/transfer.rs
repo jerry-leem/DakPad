@@ -166,31 +166,50 @@ fn handle(app: &AppHandle, local: &Path, me: &net::Identity, stream: TcpStream) 
 fn import(app: &AppHandle, received: bundle::Bundle) -> Result<()> {
     let (_, root) = folders(app)?;
     let id = document::new_id();
-    if !received.files.is_empty() {
-        let base = root.join("attachments");
-        ensure!(fs::symlink_metadata(&base)?.is_dir(), "attachments");
-        let dir = base.join(&id);
-        fs::create_dir(&dir)?;
-        for (name, data) in &received.files {
-            document::atomic(&dir.join(name), data, None)?;
-        }
-    }
     let mut note = crate::notes::Note {
         text: received
             .note
             .replace(PLACEHOLDER, &format!("../attachments/{id}/")),
         ..Default::default()
     };
-    {
+    save_files(&root, &id, &received.files, || {
         let state = app.state::<Desktop>();
         let mut notes = state.notes.lock().unwrap();
         let store = state.store.as_ref().context("benchmark")?.lock().unwrap();
         store.create(&id, &mut note)?;
         notes.insert(id.clone(), note.clone());
+        Ok(())
+    })?;
+    // 메모는 이미 저장됐으므로 화면 갱신 실패를 수신 실패로 알리지 않는다.
+    if let Err(e) = app.emit_to("manager", "library-change", ()) {
+        sync::report(app, e);
     }
-    app.emit_to("manager", "library-change", ())?;
     crate::defer(app, move |app| crate::open(app, &id, &note));
     Ok(())
+}
+
+/// 첨부를 먼저 쓰고 `create`로 메모를 만든다. 어느 쪽이든 실패하면 첨부 폴더를 지운다.
+fn save_files(
+    root: &Path,
+    id: &str,
+    files: &[(String, Vec<u8>)],
+    create: impl FnOnce() -> Result<()>,
+) -> Result<()> {
+    if files.is_empty() {
+        return create();
+    }
+    let base = root.join("attachments");
+    ensure!(fs::symlink_metadata(&base)?.is_dir(), "attachments");
+    let dir = base.join(id);
+    fs::create_dir(&dir)?;
+    let saved = files
+        .iter()
+        .try_for_each(|(name, data)| document::atomic(&dir.join(name), data, None).map(drop))
+        .and_then(|()| create());
+    if saved.is_err() {
+        let _ = fs::remove_dir_all(&dir);
+    }
+    saved
 }
 
 #[derive(serde::Serialize)]
@@ -304,6 +323,16 @@ mod tests {
         let received = bundle::unpack(&payload).unwrap();
         assert_eq!(received.note, "[a](../attachments/{note}/a.txt)");
         assert_eq!(received.files, [("a.txt".to_owned(), b"a".to_vec())]);
+    }
+
+    #[test]
+    fn failed_receive_leaves_no_attachments() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir(dir.path().join("attachments")).unwrap();
+        let files = [("a.txt".to_owned(), b"a".to_vec())];
+        let result = save_files(dir.path(), "A", &files, || anyhow::bail!("full"));
+        assert!(result.is_err());
+        assert!(!dir.path().join("attachments/A").exists());
     }
 
     #[test]
