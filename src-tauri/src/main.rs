@@ -6,6 +6,7 @@ mod attachments;
 mod backup;
 mod document;
 mod geometry;
+mod hmd;
 mod locale;
 mod notes;
 mod settings;
@@ -452,6 +453,7 @@ fn main() {
             actions::trash,
             actions::from_trash,
             actions::conceal,
+            actions::import_hmd,
             actions::open_panel,
             settings::preferences,
             settings::configure,

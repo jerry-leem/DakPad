@@ -1,4 +1,5 @@
 new = 새 메모
+import-hmd = HMD 가져오기
 show = 모두 보이기
 quit = 종료
 pin = 항상 위

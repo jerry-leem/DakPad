@@ -13,6 +13,7 @@ windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Grap
 tauri-build = { version = "=2.8.1", features = [] }
 
 [dependencies]
+encoding_rs = "=0.8.35"
 tauri-plugin-global-shortcut = "=2.4.1"
 tauri-plugin-opener = "=2.7.3"
 tauri-plugin-single-instance = "=2.5.5"

@@ -188,3 +188,58 @@ pub async fn from_trash(
     }
     window.emit("library-change", ()).map_err(error)
 }
+
+#[tauri::command]
+pub async fn import_hmd(app: AppHandle, state: State<'_, Desktop>) -> Result<usize, String> {
+    let Some(paths) = rfd::FileDialog::new()
+        .add_filter("HMD", &["hmd", "HMD"])
+        .pick_files()
+    else {
+        return Ok(0);
+    };
+    let mut notes = state.notes.lock().unwrap();
+    let store = state.store.as_ref().ok_or("benchmark")?.lock().unwrap();
+    let mut imported = 0;
+    let mut failures = Vec::new();
+    for path in paths {
+        let name = path
+            .file_name()
+            .unwrap_or(path.as_os_str())
+            .to_string_lossy()
+            .into_owned();
+        let text = (|| -> anyhow::Result<String> {
+            let meta = std::fs::metadata(&path)?;
+            anyhow::ensure!(meta.len() <= 10 * 1024 * 1024, "HMD file is too large");
+            crate::hmd::text(&std::fs::read(&path)?)
+        })();
+        match text {
+            Ok(text) => {
+                let id = crate::document::new_id();
+                let mut note = crate::notes::Note {
+                    text,
+                    visible: false,
+                    opened: false,
+                    ..Default::default()
+                };
+                if let Err(e) = store.create(&id, &mut note) {
+                    failures.push(format!("{name}: {e}"));
+                    continue;
+                }
+                notes.insert(id, note);
+                imported += 1;
+            }
+            Err(e) => failures.push(format!("{name}: {e}")),
+        }
+    }
+    drop(store);
+    drop(notes);
+    if imported > 0 {
+        app.emit_to("manager", "library-change", ())
+            .map_err(error)?;
+    }
+    if failures.is_empty() {
+        Ok(imported)
+    } else {
+        Err(failures.join("; "))
+    }
+}

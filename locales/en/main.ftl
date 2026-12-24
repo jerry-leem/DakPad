@@ -1,4 +1,5 @@
 new = New note
+import-hmd = Import HMD
 show = Show all
 quit = Quit
 pin = Always on top

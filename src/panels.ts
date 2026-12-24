@@ -185,6 +185,7 @@ async function manager() {
   tools.className = "tools";
   const add = action(m.new, () => invoke("new_note"));
   add.className = "primary";
+  const importHmd = action(m["import-hmd"], () => invoke("import_hmd"));
   input.placeholder = m.query;
   input.setAttribute("aria-label", m.search);
   input.oninput = () => void search().catch(report);
@@ -199,6 +200,7 @@ async function manager() {
     counter,
     order,
     add,
+    importHmd,
     action(m.settings, () => invoke("open_panel", { kind: "settings" })),
   );
   const columns = document.createElement("div");
