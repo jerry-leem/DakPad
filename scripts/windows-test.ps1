@@ -13,11 +13,14 @@ switch ($Task) {
     'test' {
         # 5.1은 Stop 상태에서 2>&1로 받은 stderr 한 줄에도 중단한다.
         $ErrorActionPreference = 'Continue'
-        & (Join-Path $here 'dakpad-tests.exe') 2>&1 | Tee-Object (Join-Path $here 'test.log')
+        $tests = Join-Path $here 'dakpad-tests.exe'
+        if (-not (Test-Path $tests)) { throw "시험 실행 파일이 없다: $tests" }
+        & $tests 2>&1 | Tee-Object (Join-Path $here 'test.log')
         "종료 코드: $LASTEXITCODE"
     }
     # 앱을 실행하고 창 표시 시간(frame: ... ms)을 frames.log에 남긴다. 앱을 종료하면 끝난다.
     'run' {
+        if (Get-Process dakpad -ErrorAction SilentlyContinue) { throw 'DakPad를 먼저 트레이에서 종료한다.' }
         $log = Join-Path $here 'frames.log'
         Start-Process $app -RedirectStandardError $log -Wait
         Get-Content $log

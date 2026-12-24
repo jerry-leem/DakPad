@@ -12,7 +12,7 @@ npm run tauri build -- --runner cargo-xwin --target x86_64-pc-windows-msvc --no-
 cargo xwin test --release --locked --no-run --manifest-path src-tauri/Cargo.toml --target x86_64-pc-windows-msvc
 ```
 
-묶음에는 `dakpad.exe`, 두 번째 명령이 출력한 시험 실행 파일(`dakpad-tests.exe`로 이름 변경), `scripts/windows-test.ps1`, 이 문서를 넣는다.
+묶음에는 `dakpad.exe`, 두 번째 명령이 출력한 시험 실행 파일(`dakpad-tests.exe`로 이름 변경), `scripts/windows-test.ps1`, 이 문서를 모두 같은 폴더에 넣는다.
 
 ## 준비
 
@@ -35,7 +35,7 @@ powershell -ExecutionPolicy Bypass -File .\windows-test.ps1 -Task test
 
 `-Task run`으로 앱을 실행하고 처음 뜨는 폴더 선택창에서 빈 폴더를 고른다. [수동 시험](manual-test.md)의 1~3절을 그대로 시험한다. 단축키는 Ctrl+E다. 한글은 Microsoft 입력기 두벌식으로 직접 친다.
 
-- - 버튼으로 새 메모를 5개 만들고 트레이에서 종료한 뒤 `frames.log`의 시간을 적는다. 기준은 300ms 이내다.
+- 새 메모 버튼(`+`)으로 새 메모를 5개 만들고 트레이에서 종료한 뒤 `frames.log`의 시간을 적는다. 기준은 300ms 이내다.
 - 타일이 정사각형이고 16~24 크기로 보이는지 확인한다. Windows의 최소 창 크기 때문에 더 커지면 화면 배율과 함께 기록한다.
 
 ## 3. 메모리
