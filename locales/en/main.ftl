@@ -88,3 +88,6 @@ receive-setting = Receive notes from other PCs
 approve = Approve
 pair-question = Approve only if the other screen shows the same number.
 receive-question = Receive this note?
+update-title = DakPad update
+update-question = Install the new version? The app restarts after installing.
+update-install = Install

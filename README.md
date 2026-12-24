@@ -21,6 +21,7 @@ macOS 앱 빌드는 `npm run tauri build -- --bundles app`을 사용한다. 결�
 - 팔레트에서 여섯 색을 고르고 핀으로 항상 위를 전환한다. 닫은 메모는 트레이의 모두 보이기에서 다시 연다.
 - 커서가 있는 줄에서 Markdown 원문을 편집한다. 다른 줄에서는 제목, 강조, 인용, 링크, 체크박스 등을 서식으로 표시한다. 체크박스를 누르면 원문의 `[ ]`와 `[x]`가 바뀐다.
 - 같은 네트워크의 다른 PC에 메모 사본을 보낸다. 받는 쪽은 설정에서 "다른 PC에서 메모 받기"를 켠다(기본 꺼짐). 보내는 쪽은 메모 메뉴의 "다른 PC로 보내기"에서 상대를 고르거나 IP 주소를 입력한다. 처음 연결할 때는 양쪽 화면의 6자리 숫자가 같은지 확인해 승인하고, 받는 쪽이 수락해야 저장한다. 본문과 첨부만 보내며 색과 태그는 보내지 않는다. 기본 포트는 47654이고 OS 방화벽의 허용이 필요할 수 있다.
+- 설치한 앱은 시작할 때와 그 뒤 하루마다 GitHub Releases에서 새 버전을 확인한다. 승인해야 설치하고, 서명이 맞지 않는 파일은 거부한다.
 - 관리기의 HMD 가져오기로 정음 메모패드의 `.HMD` 파일을 여러 개 골라 새 메모로 만든다. 본문 글자만 가져오며 원본 파일은 바꾸지 않는다. 가져온 메모는 관리기에서 연다.
 - 메모 메뉴에서 파일을 첨부하거나 편집기에 이미지를 붙여넣는다. 첨부 파일은 `attachments/<id>/`에 저장한다. 첨부 링크를 누르면 파일 관리자에서 위치를 보여 준다. 웹 링크는 기본 브라우저에서 열고 외부 이미지는 자동으로 불러오지 않는다.
 - 메모 메뉴에서 태그를 쉼표로 구분해 입력하고 글꼴, 읽기 전용, 알람과 반복 주기를 설정한 뒤 저장한다. 알람은 각 PC의 현지 시각을 따른다. 앱을 끈 동안 여러 회차가 지나면 가장 최근 회차를 한 번 보여 준다.
@@ -51,3 +52,12 @@ OS 로컬 앱 데이터의 `app.dakpad.prototype` 아래에 저장 폴더 경로
 - [HMD 형식 조사](docs/hmd.md)
 
 앱과 트레이 아이콘은 Google의 [Material Icons Round sticky_note_2](https://github.com/google/material-design-icons/blob/master/src/action/sticky_note_2/materialiconsround/24px.svg)에 색상을 적용하고 배경은 투명하게 두었다. [편집한 SVG](assets/dakpad.svg)와 [아이콘의 Apache 2.0 라이선스](assets/LICENSE-Material-Icons.txt)를 포함한다.
+
+## 릴리스 빌드
+
+업데이트 서명 개인키는 저장소 밖의 `~/.tauri/dakpad.key`에 둔다. 이 키를 잃으면 기존 설치본에 업데이트를 배포할 수 없다.
+
+```sh
+export TAURI_SIGNING_PRIVATE_KEY="$HOME/.tauri/dakpad.key" TAURI_SIGNING_PRIVATE_KEY_PASSWORD=""
+npm run tauri build -- --config src-tauri/tauri.release.conf.json
+```

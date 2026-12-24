@@ -88,3 +88,6 @@ receive-setting = 다른 PC에서 메모 받기
 approve = 승인
 pair-question = 상대 화면의 숫자와 같으면 승인하세요.
 receive-question = 메모를 받을까요?
+update-title = DakPad 업데이트
+update-question = 새 버전을 설치할까요? 설치하면 앱이 다시 시작됩니다.
+update-install = 설치

@@ -19,6 +19,7 @@ mod sync;
 #[cfg(windows)]
 mod tile_windows;
 mod transfer;
+mod update;
 
 use notes::{clamp_position, Color, Desktop, Note};
 use std::{fs, path::PathBuf, time::Instant};
@@ -436,6 +437,7 @@ fn main() {
             }
         }))
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(
             tauri_plugin_opener::Builder::new()
                 .open_js_links_on_click(false)
@@ -508,6 +510,9 @@ fn main() {
             app.manage(desktop);
             app.manage(transfer::Network::default());
             settings::setup(app.handle())?;
+            if !benchmark && !cfg!(debug_assertions) {
+                update::watch(app.handle());
+            }
             if receive {
                 if let Err(e) = transfer::apply(app.handle(), true) {
                     sync::report(app.handle(), e);

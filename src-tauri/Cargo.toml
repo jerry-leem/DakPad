@@ -37,3 +37,4 @@ rustls = { version = "=0.23.49", default-features = false, features = ["ring", "
 rcgen = { version = "=0.14.12", default-features = false, features = ["ring", "crypto"] }
 getrandom = "=0.4.4"
 mdns-sd = "=0.23.1"
+tauri-plugin-updater = "=2.14.1"
