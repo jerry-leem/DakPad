@@ -83,7 +83,11 @@ Mac에서 `cargo-xwin` 0.25.0으로 Windows x64(MSVC) 앱과 시험 실행 파�
 
 ## 결정 사항과 조사
 
-- 비공개 저장소에서 개발하고 공개 시 오픈소스로 제공한다. 5단계 네트워크는 메모 사본 전송에 한정한다.
+- 2026-12-24 사용자 지시로 4단계 배포, 네트워크 전송, HMD 가져오기를 다음 릴리스에 넣는다. 명세 0절의 단계 대기는 이 지시로 해제한다.
+- 저장소를 공개하고 MIT 라이선스를 적용한다. 공개 전에 모든 커밋의 작성자 주소를 GitHub noreply 주소로 바꿨다.
+- HMD는 사용자 파일이 없어 본문 글자만 가져온다. 실제 사용자 파일은 미검증이다.
+- 네트워크 기기 확인은 6자리 숫자 비교다. TLS 1.3(rustls) 위에서 선약정(commit) 후 공개하는 방식으로 사용자가 승인했다.
+- 5단계 네트워크는 메모 사본 전송에 한정한다.
 - [KIPRIS 국내 상표 검색](https://www.kipris.or.kr/khome/search/searchResult.do)에서 `TN=[DakPad]*TC=[09]`, `TN=[닥패드]*TC=[09]`는 각 0건이었다. 같은 검색식의 삼성은 444건이었다. 유사 상표 검토와 등록 가능성 판단은 별개다.
 - 등록기관 RDAP 조회에서 [dakpad.com](https://rdap.verisign.com/com/v1/domain/dakpad.com)과 [dakpad.app](https://pubapi.registry.google/rdap/domain/dakpad.app)은 등록돼 있었다. [dakpad.dev](https://pubapi.registry.google/rdap/domain/dakpad.dev), [dakpad.kr](https://rdap.nic.or.kr/domain/dakpad.kr), [dakpad.co.kr](https://rdap.nic.or.kr/domain/dakpad.co.kr), [dakpad.org](https://rdap.publicinterestregistry.org/rdap/domain/dakpad.org), [getdakpad.com](https://rdap.verisign.com/com/v1/domain/getdakpad.com)은 404였다. 조회 시점에 등록 기록이 없다는 뜻이며 구매 가능 여부와 가격은 미확정이다.
 - 정음 메모패드 설치본의 네 가지 안내 메모를 [HMD 조사 기록](docs/hmd.md)에 정리했다. 일반 사용자 파일과 첨부, 암호 메모는 미검증이다.
