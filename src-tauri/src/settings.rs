@@ -89,6 +89,8 @@ impl Settings {
         }
         #[cfg(windows)]
         crate::tile_windows::set_fold_key(self.keys[3].as_bytes()[0].to_ascii_lowercase());
+        #[cfg(target_os = "linux")]
+        crate::tile_linux::set_fold_key(self.keys[3].as_bytes()[0].to_ascii_lowercase());
     }
 }
 

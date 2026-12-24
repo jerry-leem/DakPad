@@ -16,6 +16,8 @@ mod pair;
 mod settings;
 mod storage;
 mod sync;
+#[cfg(target_os = "linux")]
+mod tile_linux;
 #[cfg(windows)]
 mod tile_windows;
 mod transfer;
@@ -42,7 +44,7 @@ pub fn defer(app: &AppHandle, f: impl FnOnce(&AppHandle) -> tauri::Result<()> + 
     run();
 }
 
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 fn open_tile(app: &AppHandle, label: &str, note: &Note) -> tauri::Result<()> {
     let side = geometry::side_at(app, note.position)?;
     let win = tauri::window::WindowBuilder::new(app, format!("tile-{label}"))
@@ -77,6 +79,16 @@ fn open_tile(app: &AppHandle, label: &str, note: &Note) -> tauri::Result<()> {
         // A window can only be subclassed from the thread that owns it.
         let hwnd = win.hwnd()?.0 as usize;
         app.run_on_main_thread(move || unsafe { tile_windows::install(hwnd as _, rgb) })?;
+    }
+    #[cfg(target_os = "linux")]
+    {
+        // GTK widgets can only be touched from the thread that owns the window.
+        let win = win.clone();
+        app.run_on_main_thread(move || {
+            if let (Ok(gtk_win), Ok(vbox)) = (win.gtk_window(), win.default_vbox()) {
+                tile_linux::install(&gtk_win, &vbox, side.round() as i32, rgb);
+            }
+        })?;
     }
     restore(&win, label, note)?;
     win.show()?;
@@ -136,7 +148,7 @@ fn restore(win: &tauri::Window, label: &str, note: &Note) -> tauri::Result<()> {
 }
 
 fn open(app: &AppHandle, label: &str, note: &Note) -> tauri::Result<()> {
-    #[cfg(any(target_os = "macos", windows))]
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
     if note.folded {
         return open_tile(app, label, note);
     }
@@ -290,7 +302,7 @@ fn fold(window: WebviewWindow, state: State<Desktop>, folded: bool) -> tauri::Re
         next.folded = folded;
         next
     };
-    #[cfg(any(target_os = "macos", windows))]
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
     {
         if !folded {
             return Ok(());
@@ -304,41 +316,15 @@ fn fold(window: WebviewWindow, state: State<Desktop>, folded: bool) -> tauri::Re
         state.save(Some(window.label()))?;
         window.destroy()
     }
-    #[cfg(target_os = "linux")]
-    {
-        use tauri::LogicalSize;
-        let side = geometry::side_at(window.app_handle(), note.position)?;
-        if !folded {
-            window.set_resizable(true)?;
-        }
-        let min = if folded {
-            LogicalSize::new(side, side)
-        } else {
-            LogicalSize::new(220., 120.)
-        };
-        window.set_min_size(Some(min))?;
-        window.set_max_size(folded.then_some(min))?;
-        window.set_size(LogicalSize::new(note.width(side), note.height(side)))?;
-        restore(
-            &window.get_window(window.label()).unwrap(),
-            window.label(),
-            &note,
-        )?;
-        state
-            .notes
-            .lock()
-            .unwrap()
-            .insert(window.label().into(), note);
-        state.save(Some(window.label()))?;
-        Ok(())
-    }
 }
 
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 fn expand(tile: &tauri::Window, label: &str, state: &Desktop) -> tauri::Result<()> {
     let mut note = state.notes.lock().unwrap()[label].clone();
-    let pos = tile.outer_position()?;
-    note.position = Some((pos.x, pos.y));
+    if !state.wayland {
+        let pos = tile.outer_position()?;
+        note.position = Some((pos.x, pos.y));
+    }
     note.folded = false;
     open(tile.app_handle(), label, &note)?;
     state.notes.lock().unwrap().insert(label.into(), note);
@@ -555,7 +541,7 @@ fn main() {
                 }
                 WindowEvent::CloseRequested { api, .. } => {
                     api.prevent_close();
-                    #[cfg(any(target_os = "macos", windows))]
+                    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
                     if window.label().starts_with("tile-") {
                         let (tile, id) = (window.clone(), label.to_string());
                         defer(window.app_handle(), move |_| {

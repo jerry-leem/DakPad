@@ -678,6 +678,7 @@ dependencies = [
  "encoding_rs",
  "fluent-bundle",
  "getrandom 0.4.4",
+ "gtk",
  "mdns-sd",
  "notify",
  "rcgen",

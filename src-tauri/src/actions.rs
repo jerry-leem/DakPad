@@ -45,11 +45,6 @@ pub async fn open_note(
         tile.destroy().map_err(error)?;
     }
     if let Some(win) = app.get_webview_window(&id) {
-        #[cfg(target_os = "linux")]
-        if !win.is_resizable().map_err(error)? {
-            crate::fold(win.clone(), app.state(), false).map_err(error)?;
-            win.emit("storage-change", ()).map_err(error)?;
-        }
         win.show().map_err(error)?;
         win.set_focus().map_err(error)?;
     } else {
