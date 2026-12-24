@@ -53,6 +53,10 @@ OS 로컬 앱 데이터의 `app.dakpad.prototype` 아래에 저장 폴더 경로
 
 앱과 트레이 아이콘은 Google의 [Material Icons Round sticky_note_2](https://github.com/google/material-design-icons/blob/master/src/action/sticky_note_2/materialiconsround/24px.svg)에 색상을 적용하고 배경은 투명하게 두었다. [편집한 SVG](assets/dakpad.svg)와 [아이콘의 Apache 2.0 라이선스](assets/LICENSE-Material-Icons.txt)를 포함한다.
 
+## 설치
+
+[Releases](https://github.com/jerry-leem/DakPad/releases/latest)에서 운영체제에 맞는 파일을 받는다. 설치 파일에는 Apple·Microsoft 코드 서명이 없다.
+
 ## 릴리스 빌드
 
 업데이트 서명 개인키는 저장소 밖의 `~/.tauri/dakpad.key`에 둔다. 이 키를 잃으면 기존 설치본에 업데이트를 배포할 수 없다.

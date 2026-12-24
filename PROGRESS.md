@@ -93,7 +93,7 @@ Mac에서 `cargo-xwin` 0.25.0으로 Windows x64(MSVC) 앱과 시험 실행 파�
 
 2026-12-24 자동 업데이트(시작 시와 하루마다 확인, 승인 후 설치)를 추가하고 서명 키를 `~/.tauri/dakpad.key`에 만들었다. 컴파일까지만 확인했다. 실제 업데이트는 두 번째 릴리스가 있어야 시험할 수 있다.
 
-2026-12-24 v0.1.0 설치 파일(Windows NSIS, macOS DMG, Linux deb·AppImage)을 로컬에서 빌드해 GitHub 초안 릴리스에 올렸다. 공개는 사용자 확인 전이다. Linux x86_64는 Mac의 Docker 에뮬레이션에서 빌드했고 시험 72개와 가상 화면에서의 설치·시작·제거를 확인했다. 이 환경에서는 `linuxdeploy`를 직접 실행해야 AppImage가 만들어진다. Windows·macOS 설치 파일의 설치와 실행은 미검증이다.
+2026-12-24 v0.1.0 설치 파일(Windows NSIS, macOS DMG, Linux deb·AppImage)을 로컬에서 빌드해 GitHub 초안 릴리스에 올렸다. 사용자 승인으로 같은 날 공개했고, `latest.json`과 내려받기 주소의 응답(200)을 확인했다. Linux x86_64는 Mac의 Docker 에뮬레이션에서 빌드했고 시험 72개와 가상 화면에서의 설치·시작·제거를 확인했다. 이 환경에서는 `linuxdeploy`를 직접 실행해야 AppImage가 만들어진다. Windows·macOS 설치 파일의 설치와 실행은 미검증이다.
 
 ## 결정 사항과 조사
 
