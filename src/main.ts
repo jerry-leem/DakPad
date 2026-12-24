@@ -82,6 +82,7 @@ function render() {
 
 let view: EditorView | undefined;
 let composing = false;
+let editEpoch = 0;
 function publish() {
   if (!view || view.compositionStarted) return;
   const text = view.state.doc.toString();
@@ -89,6 +90,7 @@ function publish() {
   composing = false;
   note.text = text;
   render();
+  editEpoch++;
   void invoke("edit", { text, composing: false }).catch(report);
 }
 function focusEditor() {
@@ -358,6 +360,7 @@ function display() {
 await listen("storage-error", () => warn(messages["storage-error"]));
 let pending = false;
 async function refresh() {
+  const epoch = editEpoch;
   const latest = await invoke<Snapshot>("initialize");
   if (!latest) return;
   if (composing) {
@@ -365,10 +368,21 @@ async function refresh() {
     return;
   }
   Object.assign(messages, latest.messages);
-  view?.destroy();
-  view = undefined;
+  // IPC is FIFO: an edit sent while this refresh was in flight was processed
+  // after initialize, so the snapshot text is older than the local one.
+  if (epoch !== editEpoch) latest.note.text = note.text;
+  // Rebuild the view only for what it bakes in at construction: doc, readonly, language.
+  const keep =
+    view &&
+    latest.note.text === note.text &&
+    latest.readonly === snapshot.readonly &&
+    latest.settings.language === snapshot.settings.language;
   snapshot = latest;
   Object.assign(note, latest.note);
+  if (!keep) {
+    view?.destroy();
+    view = undefined;
+  }
   display();
 }
 await listen("storage-change", refresh);
