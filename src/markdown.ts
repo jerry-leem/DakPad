@@ -12,13 +12,15 @@ import {
 import type { Range } from "@codemirror/state";
 
 class Task extends WidgetType {
+  position: number;
   constructor(
-    readonly position: number,
+    position: number,
     readonly checked: boolean,
     readonly label: string,
     readonly locked: boolean,
   ) {
     super();
+    this.position = position;
   }
   toDOM(view: EditorView) {
     const box = document.createElement("input");
@@ -170,7 +172,15 @@ export function formatting(
         }
         update(u: ViewUpdate) {
           if (u.view.composing) {
-            this.decorations = this.decorations.map(u.changes);
+            const mapped = this.decorations.map(u.changes);
+            // map() keeps the same widget instances, so refresh the offset
+            // Task widgets bake in or a checkbox click dispatches at a stale
+            // position while the document above them grows during composition.
+            mapped.between(0, u.state.doc.length, (from, _to, value) => {
+              const widget = value.spec.widget;
+              if (widget instanceof Task) widget.position = from;
+            });
+            this.decorations = mapped;
             return;
           }
           if (
