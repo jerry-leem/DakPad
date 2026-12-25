@@ -1,6 +1,6 @@
 {
   "productName": "DakPad",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "identifier": "app.dakpad.prototype",
   "build": {
     "beforeDevCommand": "npm run dev -- --port 1420 --strictPort",
