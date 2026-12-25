@@ -4,14 +4,14 @@ Markdown Sticky Notes의 3단계 데스크톱 앱이다. [MIT 라이선스](LICE
 
 ## 설치
 
-최신 버전은 [v0.1.0](https://github.com/jerry-leem/DakPad/releases/tag/v0.1.0)이다. 운영체제에 맞는 파일을 눌러 바로 받는다. 지난 버전은 [Releases](https://github.com/jerry-leem/DakPad/releases)에 있다.
+최신 버전은 [v0.2.0](https://github.com/jerry-leem/DakPad/releases/tag/v0.2.0)이다. 운영체제에 맞는 파일을 눌러 바로 받는다. 지난 버전은 [Releases](https://github.com/jerry-leem/DakPad/releases)에 있다.
 
 | 운영체제                    | 내려받기                                                                                                                 | 설치 방법                                        |
 | --------------------------- | ------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------ |
-| Windows 10/11 (x64)         | [DakPad_0.1.0_x64-setup.exe](https://github.com/jerry-leem/DakPad/releases/download/v0.1.0/DakPad_0.1.0_x64-setup.exe)   | 파일을 실행한다.                                 |
-| macOS (Apple Silicon)       | [DakPad_0.1.0_aarch64.dmg](https://github.com/jerry-leem/DakPad/releases/download/v0.1.0/DakPad_0.1.0_aarch64.dmg)       | 파일을 열고 DakPad를 Applications 폴더로 옮긴다. |
-| Ubuntu·Debian 계열 (x86_64) | [DakPad_0.1.0_amd64.deb](https://github.com/jerry-leem/DakPad/releases/download/v0.1.0/DakPad_0.1.0_amd64.deb)           | `sudo apt install ./DakPad_0.1.0_amd64.deb`      |
-| 그 밖의 Linux (x86_64)      | [DakPad_0.1.0_amd64.AppImage](https://github.com/jerry-leem/DakPad/releases/download/v0.1.0/DakPad_0.1.0_amd64.AppImage) | `chmod +x`로 실행 권한을 주고 실행한다.          |
+| Windows 10/11 (x64)         | [DakPad_0.2.0_x64-setup.exe](https://github.com/jerry-leem/DakPad/releases/download/v0.2.0/DakPad_0.2.0_x64-setup.exe)   | 파일을 실행한다.                                 |
+| macOS (Apple Silicon)       | [DakPad_0.2.0_aarch64.dmg](https://github.com/jerry-leem/DakPad/releases/download/v0.2.0/DakPad_0.2.0_aarch64.dmg)       | 파일을 열고 DakPad를 Applications 폴더로 옮긴다. |
+| Ubuntu·Debian 계열 (x86_64) | [DakPad_0.2.0_amd64.deb](https://github.com/jerry-leem/DakPad/releases/download/v0.2.0/DakPad_0.2.0_amd64.deb)           | `sudo apt install ./DakPad_0.2.0_amd64.deb`      |
+| 그 밖의 Linux (x86_64)      | [DakPad_0.2.0_amd64.AppImage](https://github.com/jerry-leem/DakPad/releases/download/v0.2.0/DakPad_0.2.0_amd64.AppImage) | `chmod +x`로 실행 권한을 주고 실행한다.          |
 
 설치 파일에는 Apple·Microsoft 코드 서명이 없어 처음 실행할 때 경고가 뜬다. Windows는 SmartScreen에서 "추가 정보 → 실행"을 누른다. macOS는 시스템 설정의 "개인정보 보호 및 보안"에서 "그래도 열기"를 누른다. 처음 실행하면 메모를 저장할 폴더를 고른다.
 
