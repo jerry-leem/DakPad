@@ -698,6 +698,7 @@ dependencies = [
  "tempfile",
  "ulid",
  "unicode-normalization",
+ "webkit2gtk",
  "windows-sys 0.61.2",
  "yaml_serde",
  "zip",

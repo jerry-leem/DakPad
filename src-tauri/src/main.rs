@@ -147,6 +147,38 @@ fn restore(win: &tauri::Window, label: &str, note: &Note) -> tauri::Result<()> {
     Ok(())
 }
 
+// On Linux each webview spawns its own WebKitWebProcess unless it shares one with an
+// existing webview. Reusing the WebView of any live window makes the new webview join
+// that web process. Falls back to an independent process when no live webview exists.
+#[cfg(target_os = "linux")]
+fn with_shared_web_process<'a, R: tauri::Runtime, M: Manager<R>>(
+    app: &AppHandle<R>,
+    builder: WebviewWindowBuilder<'a, R, M>,
+) -> WebviewWindowBuilder<'a, R, M> {
+    struct SendWebView(Option<webkit2gtk::WebView>);
+    // webkit2gtk::WebView is not Send. Only the reference moves here; every WebKit call
+    // on it happens on the main thread.
+    unsafe impl Send for SendWebView {}
+    let (tx, rx) = std::sync::mpsc::channel();
+    for win in app.webview_windows().values() {
+        let tx = tx.clone();
+        if win
+            .with_webview(move |pw| {
+                let _ = tx.send(SendWebView(Some(pw.inner())));
+            })
+            .is_ok()
+        {
+            break;
+        }
+    }
+    drop(tx);
+    // On the main thread the callback has already run; other threads wait for it.
+    match rx.recv() {
+        Ok(SendWebView(Some(view))) => builder.with_related_view(view),
+        _ => builder,
+    }
+}
+
 fn open(app: &AppHandle, label: &str, note: &Note) -> tauri::Result<()> {
     #[cfg(any(target_os = "macos", target_os = "linux", windows))]
     if note.folded {
@@ -163,7 +195,7 @@ fn open(app: &AppHandle, label: &str, note: &Note) -> tauri::Result<()> {
     } else {
         0.
     };
-    WebviewWindowBuilder::new(app, label, WebviewUrl::default())
+    let builder = WebviewWindowBuilder::new(app, label, WebviewUrl::default())
         .title(app.config().product_name.as_deref().unwrap_or_default())
         .decorations(false)
         .visible(false)
@@ -173,8 +205,10 @@ fn open(app: &AppHandle, label: &str, note: &Note) -> tauri::Result<()> {
             if note.folded { side } else { 120. },
         )
         .resizable(!note.folded)
-        .always_on_top(!state.wayland && note.pinned)
-        .build()?;
+        .always_on_top(!state.wayland && note.pinned);
+    #[cfg(target_os = "linux")]
+    let builder = with_shared_web_process(app, builder);
+    builder.build()?;
     restore(&app.get_window(label).unwrap(), label, note)
 }
 

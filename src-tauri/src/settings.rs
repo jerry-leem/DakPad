@@ -110,12 +110,14 @@ pub fn panel(app: &AppHandle, kind: &str) -> tauri::Result<()> {
     } else {
         (440., 410.)
     };
-    WebviewWindowBuilder::new(app, kind, WebviewUrl::default())
+    let builder = WebviewWindowBuilder::new(app, kind, WebviewUrl::default())
         .title(&settings.messages()[kind])
         .inner_size(w, h)
         .min_inner_size(380., 320.)
-        .visible(false)
-        .build()?;
+        .visible(false);
+    #[cfg(target_os = "linux")]
+    let builder = crate::with_shared_web_process(app, builder);
+    builder.build()?;
     Ok(())
 }
 
