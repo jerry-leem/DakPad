@@ -449,6 +449,12 @@ fn toggle_all(app: &AppHandle) -> tauri::Result<()> {
 }
 
 fn main() {
+    // WebKitGTK's DMA-BUF renderer more than doubles memory use. It is turned off before
+    // any thread starts, and a value set by the user wins.
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
+        std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+    }
     let moves = geometry::movement_queue();
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {

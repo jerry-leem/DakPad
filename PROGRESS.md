@@ -111,6 +111,8 @@ Mac에서 `cargo-xwin` 0.25.0으로 Windows x64(MSVC) 앱과 시험 실행 파�
 
 2026-12-26 같은 빌드에서 두 설정을 하나씩 끄고 90초부터 150초까지 쟀다. `WEBKIT_DISABLE_DMABUF_RENDERER=1`만 넣으면 PSS 255MB(전용 203MB), `WEBKIT_DISABLE_COMPOSITING_MODE=1`만 넣으면 262MB(전용 210MB)로 각각 500MB 기준에 든다. 두 경우 모두 화면에서 펼친 창 10개의 제목을 확인했다. 앱에는 아직 넣지 않았고, CPU 사용량과 스크롤, 실제 GPU가 있는 PC는 확인하지 않았다.
 
+2026-12-26 Linux에서는 앱이 시작할 때 `WEBKIT_DISABLE_DMABUF_RENDERER=1`을 켜도록 넣었다. 사용자가 이 변수를 지정했으면 그 값을 따른다. 컨테이너의 가상 X11 화면에서 웹 프로세스의 환경 변수가 두 경우 모두 그대로인 것을 확인했고, 설정이 들어간 빌드의 VM 메모리는 다시 재지 않았다. v0.1.0 설치 파일에는 이 변경과 네이티브 타일, 웹 프로세스 공유가 없다.
+
 ## 결정 사항과 조사
 
 - 2026-12-24 사용자 지시로 4단계 배포, 네트워크 전송, HMD 가져오기를 다음 릴리스에 넣는다. 명세 0절의 단계 대기는 이 지시로 해제한다.
@@ -125,4 +127,4 @@ Mac에서 `cargo-xwin` 0.25.0으로 Windows x64(MSVC) 앱과 시험 실행 파�
 
 ## 다음 세션
 
-`git status -sb`와 이 문서를 확인한다. 실제 두 PC와 Dropbox에서 오프라인 편집 후 자동 동기화와 첨부 열기를 확인한다. 집의 Windows PC에서 [Windows 시험](docs/windows-test.md)의 결과 표를 채운다. Linux는 [수동 시험](docs/manual-test.md)의 남은 항목과 성능, 3단계 관리기·검색·알람 등 화면 시험이 남았다. Windows 메모리는 다시 재서 통과했다. Linux는 `WEBKIT_DISABLE_DMABUF_RENDERER=1`을 앱에 넣을지 정하고, 관리기·설정 창과 실제 GPU가 있는 PC에서도 확인한다. Windows 설치 파일의 설치·실행을 확인한다. 자동 업데이트는 두 번째 릴리스에서 시험한다.
+`git status -sb`와 이 문서를 확인한다. 실제 두 PC와 Dropbox에서 오프라인 편집 후 자동 동기화와 첨부 열기를 확인한다. 집의 Windows PC에서 [Windows 시험](docs/windows-test.md)의 결과 표를 채운다. Linux는 [수동 시험](docs/manual-test.md)의 남은 항목과 성능, 3단계 관리기·검색·알람 등 화면 시험이 남았다. Windows 메모리는 다시 재서 통과했다. Linux는 설정이 들어간 빌드의 메모리를 VM에서 다시 재고, 관리기·설정 창과 실제 GPU가 있는 PC에서도 확인한다. Windows 설치 파일의 설치·실행을 확인한다. 자동 업데이트는 두 번째 릴리스에서 시험한다.
