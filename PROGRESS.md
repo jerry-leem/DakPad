@@ -115,6 +115,8 @@ Mac에서 `cargo-xwin` 0.25.0으로 Windows x64(MSVC) 앱과 시험 실행 파�
 
 2026-12-26 v0.2.0을 빌드해 공개했다(`9ca088f`). 서명 키는 컨테이너에 넣지 않았고 Linux 파일은 Mac에서 서명했다. `latest.json`의 내려받기 주소 4개는 200이다. DMG는 Finder 응답이 시간 초과돼 `CI=true`로 창 꾸미기를 건너뛰고 만들었다. Linux 시험 73개는 일반 사용자로 통과했다. x86_64 에뮬레이션의 가상 화면에서 공개된 v0.1.0 AppImage가 업데이트를 묻고, 승인하면 파일이 0.2.0(해시 일치)으로 바뀌며 쓴 메모가 남는 것을 확인했다. 자동 재시작은 에뮬레이션에서 AppImage를 직접 실행하지 못해 확인하지 못했다. Linux의 업데이트 대화창은 `zenity`가 있어야 뜨고, 없으면 아무것도 묻지 않고 넘어간다. macOS, Windows, deb의 업데이트는 아직 확인하지 않았다.
 
+2026-12-26 macOS에서 설치돼 있던 v0.1.0을 실행해 업데이트를 확인했다. 대화창에서 사용자가 "설치"를 누른 뒤 앱 파일이 교체되고 다시 시작됐다. 실행 파일은 릴리스의 0.2.0과 같고 `codesign --verify --deep --strict`를 통과했다. 다시 실행했을 때는 업데이트를 묻지 않았다. Windows와 Linux deb의 업데이트는 아직 확인하지 않았다.
+
 ## 결정 사항과 조사
 
 - 2026-12-24 사용자 지시로 4단계 배포, 네트워크 전송, HMD 가져오기를 다음 릴리스에 넣는다. 명세 0절의 단계 대기는 이 지시로 해제한다.
@@ -129,4 +131,4 @@ Mac에서 `cargo-xwin` 0.25.0으로 Windows x64(MSVC) 앱과 시험 실행 파�
 
 ## 다음 세션
 
-`git status -sb`와 이 문서를 확인한다. 실제 두 PC와 Dropbox에서 오프라인 편집 후 자동 동기화와 첨부 열기를 확인한다. 집의 Windows PC에서 [Windows 시험](docs/windows-test.md)의 결과 표를 채운다. Linux는 [수동 시험](docs/manual-test.md)의 남은 항목과 성능, 3단계 관리기·검색·알람 등 화면 시험이 남았다. Windows 메모리는 다시 재서 통과했다. Linux는 설정이 들어간 빌드의 메모리를 VM에서 다시 재고, 관리기·설정 창과 실제 GPU가 있는 PC에서도 확인한다. Windows 설치 파일의 설치·실행을 확인한다. v0.2.0으로의 자동 업데이트를 macOS, Windows, Linux deb에서 확인한다.
+`git status -sb`와 이 문서를 확인한다. 실제 두 PC와 Dropbox에서 오프라인 편집 후 자동 동기화와 첨부 열기를 확인한다. 집의 Windows PC에서 [Windows 시험](docs/windows-test.md)의 결과 표를 채운다. Linux는 [수동 시험](docs/manual-test.md)의 남은 항목과 성능, 3단계 관리기·검색·알람 등 화면 시험이 남았다. Windows 메모리는 다시 재서 통과했다. Linux는 설정이 들어간 빌드의 메모리를 VM에서 다시 재고, 관리기·설정 창과 실제 GPU가 있는 PC에서도 확인한다. Windows 설치 파일의 설치·실행을 확인한다. v0.2.0으로의 자동 업데이트를 Windows와 Linux deb에서 확인한다.
