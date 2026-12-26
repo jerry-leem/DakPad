@@ -625,3 +625,65 @@ fn encrypted_note_trash_restore_and_purge() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn scan_recovers_when_encrypted_note_is_replaced_externally() -> Result<()> {
+    let (_base, store, mut notes, id) = setup()?;
+    let secret = SecretString::from("session-pass-7742".to_string());
+    let stranger = SecretString::from("other-pass-3318".to_string());
+
+    // 평문 → 암호화 전환 후 세션 암호 보관
+    {
+        let note = notes.get_mut(&id).unwrap();
+        edit(note, "# 비밀");
+        store.flush(&id, note)?;
+        let doc = note.disk.as_mut().unwrap();
+        doc.text.clone_from(&note.text);
+        let ct = crypto::encrypt_for_test(&secret, &doc.plaintext()?)?;
+        let age_path = doc.path.with_file_name(format!("{id}.age"));
+        atomic(&age_path, &ct, None)?;
+        fs::remove_file(&doc.path)?;
+        doc.path = age_path;
+        doc.hash = crate::document::hash(&ct);
+        note.encrypted = true;
+        note.dirty = None;
+        store.index(note.disk.as_ref().unwrap())?;
+        store.passphrases.lock().unwrap().insert(id.clone(), secret);
+    }
+
+    // 같은 폴더의 평문 메모 하나를 더 만든다
+    let other_id = crate::document::new_id();
+    let mut other = Note::default();
+    store.create(&other_id, &mut other)?;
+    notes.insert(other_id.clone(), other);
+
+    // 암호화 메모를 외부에서 다른 암호의 암호문으로 덮어쓴다
+    let age_path = store.root.join("notes").join(format!("{id}.age"));
+    let foreign = crypto::encrypt_for_test(&stranger, b"foreign-body")?;
+    fs::write(&age_path, foreign)?;
+    // 인접 평문 메모도 외부에서 변경해 두어 스캔이 계속 진행되는지 확인한다
+    let md_path = store.root.join("notes").join(format!("{other_id}.md"));
+    let mut external = fs::read_to_string(&md_path)?;
+    external.push_str("external edit\n");
+    fs::write(&md_path, external)?;
+
+    let changed = store.scan(&mut notes)?;
+    assert!(changed.contains(&id));
+    assert!(changed.contains(&other_id));
+
+    // 덮어써진 메모는 세션 암호가 사라지고 잠금 상태로 전환된다
+    assert!(store.passphrase(&id).is_none());
+    let note = notes.get(&id).unwrap();
+    assert!(note.text.is_empty());
+    assert!(note.encrypted);
+    let doc = note.disk.as_ref().unwrap();
+    assert!(doc.text.is_empty());
+    assert!(doc.meta.is_null());
+    // 나머지 스캔은 정상 완료되어 인접 평문 메모의 변경이 반영된다
+    assert!(notes
+        .get(&other_id)
+        .unwrap()
+        .text
+        .ends_with("external edit\n"));
+    Ok(())
+}

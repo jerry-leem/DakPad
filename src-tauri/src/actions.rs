@@ -218,6 +218,12 @@ pub fn lock_note(window: WebviewWindow, state: State<Desktop>) -> Result<(), Str
         if !note.encrypted {
             return Err("invalid".into());
         }
+        if note.composing {
+            return Err("busy".into());
+        }
+        // Flush unsaved edits through the session passphrase before dropping
+        // it, so locking never discards plaintext held only in memory.
+        store.flush(id, note).map_err(error)?;
         store.passphrases.lock().unwrap().remove(id);
         if let Some(doc) = note.disk.as_mut() {
             doc.text.clear();
@@ -243,6 +249,9 @@ pub fn decrypt_note(
         let mut notes = state.notes.lock().unwrap();
         let store = state.store.as_ref().ok_or("benchmark")?.lock().unwrap();
         let note = notes.get_mut(id).ok_or("missing")?;
+        if note.composing || note.conflict.is_some() {
+            return Err("busy".into());
+        }
         if !note.encrypted {
             return Err("invalid".into());
         }

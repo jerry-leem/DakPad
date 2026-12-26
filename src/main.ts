@@ -327,9 +327,11 @@ button("conceal").onclick = button("reveal").onclick = () => {
 };
 const encryptDialog =
   document.querySelector<HTMLDialogElement>("#encrypt-dialog")!;
-const encryptError = document.querySelector<HTMLOutputElement>("#encrypt-error")!;
+const encryptError =
+  document.querySelector<HTMLOutputElement>("#encrypt-error")!;
 const unlockError = document.querySelector<HTMLOutputElement>("#unlock-error")!;
-const encryptWarnings = document.querySelector<HTMLElement>("#encrypt-warnings")!;
+const encryptWarnings =
+  document.querySelector<HTMLElement>("#encrypt-warnings")!;
 let encryptMode = "set";
 function dialogError(target: HTMLOutputElement, error: unknown) {
   console.error(error);
@@ -389,6 +391,7 @@ button("unlock").onclick = () => {
 };
 button("lock-note").onclick = () => {
   menu.hidePopover();
+  publish();
   void invoke("lock_note")
     .then(() => {
       unlockError.textContent = "";

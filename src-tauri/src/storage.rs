@@ -384,12 +384,20 @@ impl Store {
             // While a passphrase is held, re-read the ciphertext so a change
             // made outside the app is picked up; the decrypted view lives only
             // in memory. A locked note keeps empty text and null front matter.
+            // A file replaced externally cannot decrypt with the session
+            // secret: drop the stale passphrase, keep the note locked, and let
+            // the rest of the scan finish instead of aborting on one bad file.
             if first.encrypted() {
                 if let Some(secret) = self.passphrase(&id) {
-                    let raw = fs::read(&first.path)?;
-                    let plaintext = crypto::decrypt(&secret, &raw)
-                        .map_err(|_| anyhow::anyhow!(crypto::WRONG_PASSPHRASE))?;
-                    first.set_plaintext(&plaintext)?;
+                    let result = fs::read(&first.path)
+                        .map_err(anyhow::Error::from)
+                        .and_then(|raw| crypto::decrypt(&secret, &raw))
+                        .and_then(|raw| first.set_plaintext(&raw));
+                    if result.is_err() {
+                        self.passphrases.lock().unwrap().remove(&id);
+                        first.text.clear();
+                        first.meta = yaml_serde::Value::Null;
+                    }
                 }
             }
             note.text.clone_from(&first.text);
