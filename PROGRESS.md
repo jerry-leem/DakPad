@@ -119,6 +119,10 @@ Mac에서 `cargo-xwin` 0.25.0으로 Windows x64(MSVC) 앱과 시험 실행 파�
 
 2026-12-26 deb의 필수 패키지에 `zenity`를 넣었다. x86_64 에뮬레이션에서 빌드한 deb의 `Depends`에 `zenity`가 있고, 설치할 때 함께 깔리는 것을 확인했다. 공개한 v0.2.0에는 들어 있지 않으며 다음 버전부터 반영된다. AppImage는 `zenity`를 함께 설치하지 않는다.
 
+2026-12-26 Ubuntu 22.04 x86_64 에뮬레이션(Xvfb, Openbox, `zenity`, `sudo`, 일반 사용자)에서 공개된 v0.1.0 deb(`dak-pad`)의 자동 업데이트를 확인했다. 업데이트 대화창 승인 뒤 `Authentication Required` 비밀번호 창(polkit 없는 컨테이너로 `sudo` 경로 사용)을 거쳐 `dak-pad`가 0.2.0으로 교체됐다. `/usr/bin/dakpad` 해시가 v0.2.0 릴리스 deb의 바이너리와 일치했고, 자동 재시작 뒤에는 업데이트를 다시 묻지 않았으며 기존 메모도 유지됐다.
+
+2026-12-26 같은 환경에서 공개된 v0.2.0 deb를 `WEBKIT_DISABLE_DMABUF_RENDERER` 수동 지정 없이 실행해 관리기·설정 창 렌더링, 검색(`English` 1건), 태그 목록, 같은 D-Bus 세션에서의 단일 프로세스 동작, `dpkg -r dak-pad` 제거 후 메모 폴더 유지를 확인했다. `LANG=C.UTF-8` 환경에서 과거 시각 알람이 `zenity` 대화창으로 표시되고 확인 후 `dakpad.sqlite3`의 `alarm_ack`에 1건 기록되며 재실행 시 다시 뜨지 않는 것을 확인했다. `LANG=C`처럼 UTF-8이 아닌 로케일에서는 `zenity`가 한글 제목 인자를 거부해 대화창 없이 종료 코드 255로 실패한다. VM에서의 `WEBKIT_DISABLE_DMABUF_RENDERER=1` 기본 반영 빌드 메모리 재측정과 실제 GPU PC, Windows 업데이트·실기 시험, 실제 두 PC Dropbox 동기화는 아직 미검증이다.
+
 ## 결정 사항과 조사
 
 - 2026-12-24 사용자 지시로 4단계 배포, 네트워크 전송, HMD 가져오기를 다음 릴리스에 넣는다. 명세 0절의 단계 대기는 이 지시로 해제한다.
@@ -133,4 +137,4 @@ Mac에서 `cargo-xwin` 0.25.0으로 Windows x64(MSVC) 앱과 시험 실행 파�
 
 ## 다음 세션
 
-`git status -sb`와 이 문서를 확인한다. 실제 두 PC와 Dropbox에서 오프라인 편집 후 자동 동기화와 첨부 열기를 확인한다. 집의 Windows PC에서 [Windows 시험](docs/windows-test.md)의 결과 표를 채운다. Linux는 [수동 시험](docs/manual-test.md)의 남은 항목과 성능, 3단계 관리기·검색·알람 등 화면 시험이 남았다. Windows 메모리는 다시 재서 통과했다. Linux는 설정이 들어간 빌드의 메모리를 VM에서 다시 재고, 관리기·설정 창과 실제 GPU가 있는 PC에서도 확인한다. Windows 설치 파일의 설치·실행을 확인한다. v0.2.0으로의 자동 업데이트를 Windows와 Linux deb에서 확인한다.
+`git status -sb`와 이 문서를 확인한다. 실제 두 PC와 Dropbox에서 오프라인 편집 후 자동 동기화와 첨부 열기를 확인한다. 집의 Windows PC에서 [Windows 시험](docs/windows-test.md)의 결과 표를 채우고, Windows 설치 파일의 설치·실행 및 v0.2.0 자동 업데이트를 확인한다. Linux는 [수동 시험](docs/manual-test.md)의 남은 항목과 설정이 들어간 빌드의 VM 메모리 재측정, 실제 GPU가 있는 PC 확인이 남았다.
