@@ -1,9 +1,12 @@
 use crate::{
+    crypto,
+    document::{atomic, hash},
     notes::Desktop,
     settings,
     storage::{Filter, Page},
     sync,
 };
+use age::secrecy::SecretString;
 use serde::Deserialize;
 use std::time::Instant;
 use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
@@ -125,6 +128,153 @@ pub fn conceal(window: WebviewWindow, state: State<Desktop>, hidden: bool) -> Re
     window
         .emit_to("manager", "library-change", ())
         .map_err(error)
+}
+
+/// Encrypt the note in place: write `{id}.age` first, then remove `{id}.md`,
+/// so a crash in between leaves at most both files and `scan()` prefers `.md`.
+#[tauri::command]
+pub fn encrypt_note(
+    window: WebviewWindow,
+    state: State<Desktop>,
+    passphrase: String,
+) -> Result<(), String> {
+    let id = window.label();
+    let secret = SecretString::from(passphrase);
+    {
+        let mut notes = state.notes.lock().unwrap();
+        let store = state.store.as_ref().ok_or("benchmark")?.lock().unwrap();
+        let note = notes.get_mut(id).ok_or("missing")?;
+        if note.composing || note.conflict.is_some() {
+            return Err("busy".into());
+        }
+        if note.encrypted {
+            return Err("encrypted".into());
+        }
+        let doc = note.disk.as_mut().ok_or("missing")?;
+        if doc.meta.is_null() {
+            return Err("invalid".into());
+        }
+        doc.text.clone_from(&note.text);
+        doc.set_color(note.color);
+        let ciphertext = crypto::encrypt(&secret, &doc.plaintext().map_err(error)?)
+            .map_err(|e| crypto::map_error(&e))?;
+        let path = doc.path.with_file_name(format!("{id}.age"));
+        atomic(&path, &ciphertext, None).map_err(error)?;
+        crate::attachments::encrypt_all(&store.root, id, &secret).map_err(error)?;
+        std::fs::remove_file(&doc.path).map_err(error)?;
+        doc.path = path;
+        doc.hash = hash(&ciphertext);
+        store.passphrases.lock().unwrap().insert(id.into(), secret);
+        note.encrypted = true;
+        note.dirty = None;
+        // Overwrite the previous plaintext row so no content survives in the index.
+        store.index(note.disk.as_ref().unwrap()).map_err(error)?;
+        store.vacuum().map_err(error)?;
+    }
+    sync::wake(&window);
+    window
+        .emit_to("manager", "library-change", ())
+        .map_err(error)?;
+    window.emit_to(id, "storage-change", ()).map_err(error)
+}
+
+/// Hold the session passphrase and mirror the decrypted content in memory.
+/// The file stays ciphertext; only the window sees the plaintext.
+#[tauri::command]
+pub fn unlock_note(
+    window: WebviewWindow,
+    state: State<Desktop>,
+    passphrase: String,
+) -> Result<(), String> {
+    let id = window.label();
+    let secret = SecretString::from(passphrase);
+    {
+        let mut notes = state.notes.lock().unwrap();
+        let store = state.store.as_ref().ok_or("benchmark")?.lock().unwrap();
+        let note = notes.get_mut(id).ok_or("missing")?;
+        if !note.encrypted {
+            return Err("invalid".into());
+        }
+        let doc = note.disk.as_mut().ok_or("missing")?;
+        let ciphertext = std::fs::read(&doc.path).map_err(error)?;
+        let raw = crypto::decrypt(&secret, &ciphertext).map_err(|e| crypto::map_error(&e))?;
+        doc.set_plaintext(&raw).map_err(error)?;
+        store.passphrases.lock().unwrap().insert(id.into(), secret);
+        note.text.clone_from(&doc.text);
+        note.color = doc.color();
+    }
+    window.emit_to(id, "storage-change", ()).map_err(error)
+}
+
+/// Drop the session passphrase and every in-memory plaintext copy. Unlocking
+/// re-reads the file, so nothing is lost.
+#[tauri::command]
+pub fn lock_note(window: WebviewWindow, state: State<Desktop>) -> Result<(), String> {
+    let id = window.label();
+    {
+        let mut notes = state.notes.lock().unwrap();
+        let store = state.store.as_ref().ok_or("benchmark")?.lock().unwrap();
+        let note = notes.get_mut(id).ok_or("missing")?;
+        if !note.encrypted {
+            return Err("invalid".into());
+        }
+        store.passphrases.lock().unwrap().remove(id);
+        if let Some(doc) = note.disk.as_mut() {
+            doc.text.clear();
+            doc.meta = yaml_serde::Value::Null;
+        }
+        note.text.clear();
+        note.dirty = None;
+    }
+    window.emit_to(id, "storage-change", ()).map_err(error)
+}
+
+/// Write the plaintext back to `{id}.md` first, then remove `{id}.age`, so a
+/// crash in between leaves at most both files and `scan()` prefers `.md`.
+#[tauri::command]
+pub fn decrypt_note(
+    window: WebviewWindow,
+    state: State<Desktop>,
+    passphrase: String,
+) -> Result<(), String> {
+    let id = window.label();
+    let secret = SecretString::from(passphrase);
+    {
+        let mut notes = state.notes.lock().unwrap();
+        let store = state.store.as_ref().ok_or("benchmark")?.lock().unwrap();
+        let note = notes.get_mut(id).ok_or("missing")?;
+        if !note.encrypted {
+            return Err("invalid".into());
+        }
+        // Unlocked notes may hold newer text than the last flush; keep it.
+        let unlocked = store.passphrase(id).is_some();
+        let doc = note.disk.as_mut().ok_or("missing")?;
+        let ciphertext = std::fs::read(&doc.path).map_err(error)?;
+        let raw = crypto::decrypt(&secret, &ciphertext).map_err(|e| crypto::map_error(&e))?;
+        doc.set_plaintext(&raw).map_err(error)?;
+        if unlocked {
+            doc.text.clone_from(&note.text);
+            doc.set_color(note.color);
+        }
+        let encrypted_path = doc.path.clone();
+        doc.path = doc.path.with_file_name(format!("{id}.md"));
+        doc.hash.clear();
+        doc.write().map_err(error)?;
+        crate::attachments::decrypt_all(&store.root, id, &secret)
+            .map_err(|e| crypto::map_error(&e))?;
+        std::fs::remove_file(encrypted_path).map_err(error)?;
+        store.passphrases.lock().unwrap().remove(id);
+        note.encrypted = false;
+        note.dirty = None;
+        note.text.clone_from(&doc.text);
+        note.color = doc.color();
+        store.index(note.disk.as_ref().unwrap()).map_err(error)?;
+    }
+    sync::wake(&window);
+    window
+        .emit_to("manager", "library-change", ())
+        .map_err(error)?;
+    window.emit_to(id, "storage-change", ()).map_err(error)
 }
 
 #[tauri::command]

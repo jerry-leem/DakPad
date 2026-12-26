@@ -5,6 +5,7 @@ mod alarm;
 mod attachments;
 mod backup;
 mod bundle;
+mod crypto;
 mod discover;
 mod document;
 mod geometry;
@@ -252,20 +253,33 @@ fn initialize(window: WebviewWindow, state: State<Desktop>) -> serde_json::Value
     };
     let meta = note.disk.as_ref().map(|doc| &doc.meta);
     let settings = state.settings.lock().unwrap();
-    let conflict = note.conflict.as_ref().map(|other| {
-        let disk = note.disk.as_ref().unwrap();
-        serde_json::json!({"first":disk.text,"second":other.text,"versions":[disk.hash,other.hash]})
-    });
+    // An encrypted note never leaks its plaintext, not even through the
+    // conflict JSON; the frontend shows the lock screen instead.
+    let conflict = if note.encrypted {
+        None
+    } else {
+        note.conflict.as_ref().map(|other| {
+            let disk = note.disk.as_ref().unwrap();
+            serde_json::json!({"first":disk.text,"second":other.text,"versions":[disk.hash,other.hash]})
+        })
+    };
+    let unlocked = state
+        .store
+        .as_ref()
+        .is_some_and(|s| s.lock().unwrap().passphrase(window.label()).is_some());
     serde_json::json!({"note":note,"messages":settings.messages(),"settings":*settings,
         "tags":meta.map(|m|&m["tags"]),"font":meta.map(|m|&m["font"]),"alarm":meta.map(|m|&m["alarm"]),
-        "locked":meta.and_then(|m|m["readonly"].as_bool()).unwrap_or(false),"wayland":state.wayland,
-        "invalid":note.disk.as_ref().is_some_and(|d|d.meta.is_null()),"readonly":note.readonly(),"conflict":conflict})
+        "locked":meta.and_then(|m|m["readonly"].as_bool()).unwrap_or(false),"unlocked":unlocked,"wayland":state.wayland,
+        "invalid":note.disk.as_ref().is_some_and(|d|d.meta.is_null()&&!d.encrypted()),
+        "readonly":note.readonly(),"conflict":conflict})
 }
 
 #[tauri::command]
 fn color(window: WebviewWindow, state: State<Desktop>, color: Color) {
     if let Some(note) = state.notes.lock().unwrap().get_mut(window.label()) {
-        if !note.readonly() {
+        // Encrypted notes keep their color in the locked front matter; the
+        // app cannot change it without rewriting the ciphertext.
+        if !note.readonly() && !note.encrypted {
             note.color = color;
             note.dirty = Some(Instant::now());
         }
@@ -487,6 +501,10 @@ fn main() {
             actions::from_trash,
             actions::conceal,
             actions::import_hmd,
+            actions::encrypt_note,
+            actions::unlock_note,
+            actions::lock_note,
+            actions::decrypt_note,
             transfer::peers,
             transfer::send_note,
             actions::open_panel,

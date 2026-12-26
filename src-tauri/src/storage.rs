@@ -1,11 +1,13 @@
 use crate::{
-    document::{atomic, matches_hash, new_id, Document},
+    crypto,
+    document::{atomic, hash, matches_hash, new_id, Document},
     notes::Note,
 };
+use age::secrecy::SecretString;
 use anyhow::{ensure, Result};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Deserialize;
-use std::{collections::BTreeMap, fs, path::PathBuf, time::UNIX_EPOCH};
+use std::{collections::BTreeMap, fs, path::PathBuf, sync::Mutex, time::UNIX_EPOCH};
 use unicode_normalization::UnicodeNormalization;
 
 type Notes = BTreeMap<String, Note>;
@@ -17,6 +19,9 @@ pub struct Store {
     pub root: PathBuf,
     pub local: PathBuf,
     db: Connection,
+    /// Passphrases held for the current session only, keyed by note id.
+    /// Cleared on lock and never written to disk.
+    pub passphrases: Mutex<BTreeMap<String, SecretString>>,
 }
 
 #[derive(Deserialize)]
@@ -47,13 +52,41 @@ impl Store {
                 note_id TEXT PRIMARY KEY, x INTEGER, y INTEGER, width REAL, height REAL,
                 folded INTEGER, always_on_top INTEGER, visible INTEGER, content_hidden INTEGER DEFAULT 0);
             CREATE TABLE IF NOT EXISTS note_index (
-                note_id TEXT PRIMARY KEY, path TEXT, title TEXT, mtime INTEGER, content_hash TEXT);
+                note_id TEXT PRIMARY KEY, path TEXT, title TEXT, mtime INTEGER, content_hash TEXT,
+                encrypted INTEGER NOT NULL DEFAULT 0);
             CREATE TABLE IF NOT EXISTS alarm_ack (
                 note_id TEXT PRIMARY KEY, alarm_at TEXT, acknowledged_at TEXT);
             CREATE VIRTUAL TABLE IF NOT EXISTS note_fts USING fts5(
                 note_id UNINDEXED, title, body, tags, tokenize='trigram');
         ")?;
-        Ok(Self { local, root, db })
+        let column: i64 = db.query_row(
+            "SELECT COUNT(*) FROM pragma_table_info('note_index') WHERE name='encrypted'",
+            [],
+            |row| row.get(0),
+        )?;
+        if column == 0 {
+            db.execute(
+                "ALTER TABLE note_index ADD COLUMN encrypted INTEGER NOT NULL DEFAULT 0",
+                [],
+            )?;
+        }
+        Ok(Self {
+            local,
+            root,
+            db,
+            passphrases: Mutex::default(),
+        })
+    }
+
+    /// The session passphrase for a note, if it is currently unlocked.
+    pub fn passphrase(&self, id: &str) -> Option<SecretString> {
+        self.passphrases.lock().unwrap().get(id).cloned()
+    }
+
+    /// Reclaim freed SQLite pages so wiped plaintext cannot linger in the file.
+    pub fn vacuum(&self) -> Result<()> {
+        self.db.execute_batch("VACUUM;")?;
+        Ok(())
     }
 
     pub fn start(&mut self, notes: &mut Notes) -> Result<()> {
@@ -152,33 +185,48 @@ impl Store {
         Ok(())
     }
 
-    fn index(&self, doc: &Document) -> Result<()> {
+    pub fn index(&self, doc: &Document) -> Result<()> {
         let mtime = doc
             .path
             .metadata()?
             .modified()?
             .duration_since(UNIX_EPOCH)?
             .as_millis() as i64;
-        let body: String = doc.text.nfc().collect();
-        let title = body.lines().next().unwrap_or_default();
-        let tags = doc.meta["tags"]
-            .as_sequence()
-            .into_iter()
-            .flatten()
-            .filter_map(|v| v.as_str())
-            .collect::<Vec<_>>()
-            .join(" ")
-            .nfc()
-            .collect::<String>();
+        // An encrypted note is indexed as an empty row: no plaintext ever
+        // reaches the database, and any earlier plaintext row is overwritten.
+        let (title, body, tags) = if doc.encrypted() {
+            (String::new(), String::new(), String::new())
+        } else {
+            let body: String = doc.text.nfc().collect();
+            let title = body.lines().next().unwrap_or_default().to_string();
+            let tags = doc.meta["tags"]
+                .as_sequence()
+                .into_iter()
+                .flatten()
+                .filter_map(|v| v.as_str())
+                .collect::<Vec<_>>()
+                .join(" ")
+                .nfc()
+                .collect::<String>();
+            (title, body, tags)
+        };
         let transaction = if self.db.is_autocommit() {
             Some(self.db.unchecked_transaction()?)
         } else {
             None
         };
         self.db.execute(
-            "INSERT INTO note_index VALUES(?,?,?,?,?) ON CONFLICT(note_id) DO UPDATE SET
-             path=excluded.path,title=excluded.title,mtime=excluded.mtime,content_hash=excluded.content_hash",
-            params![doc.id, doc.path.to_string_lossy(), title, mtime, doc.hash],
+            "INSERT INTO note_index VALUES(?,?,?,?,?,?) ON CONFLICT(note_id) DO UPDATE SET
+             path=excluded.path,title=excluded.title,mtime=excluded.mtime,content_hash=excluded.content_hash,
+             encrypted=excluded.encrypted",
+            params![
+                doc.id,
+                doc.path.to_string_lossy(),
+                title,
+                mtime,
+                doc.hash,
+                doc.encrypted() as i64
+            ],
         )?;
         self.db.execute(
             "INSERT OR REPLACE INTO note_fts(rowid,note_id,title,body,tags)
@@ -194,20 +242,24 @@ impl Store {
     pub fn flush(&self, id: &str, note: &mut Note) -> Result<()> {
         if note.dirty.is_some() && !note.composing {
             let mut doc = note.disk.clone().unwrap();
-            doc.text.clone_from(&note.text);
-            doc.set_color(note.color);
-            if !doc.write()? {
-                // Keep the unsaved version on disk too, even if the app exits before a decision.
-                let other = if doc.path.try_exists()? {
-                    ensure!(!doc.path.is_symlink(), "invalid note");
-                    Some(Document::read(doc.path.clone())?)
-                } else {
-                    None
-                };
-                doc.path = doc.path.with_file_name(format!("{}-{}.md", id, new_id()));
-                doc.hash.clear();
-                doc.write()?;
-                note.conflict = other.filter(|d| d.id == id);
+            if doc.encrypted() {
+                self.flush_encrypted(id, note, &mut doc)?;
+            } else {
+                doc.text.clone_from(&note.text);
+                doc.set_color(note.color);
+                if !doc.write()? {
+                    // Keep the unsaved version on disk too, even if the app exits before a decision.
+                    let other = if doc.path.try_exists()? {
+                        ensure!(!doc.path.is_symlink(), "invalid note");
+                        Some(Document::read(doc.path.clone())?)
+                    } else {
+                        None
+                    };
+                    doc.path = doc.path.with_file_name(format!("{}-{}.md", id, new_id()));
+                    doc.hash.clear();
+                    doc.write()?;
+                    note.conflict = other.filter(|d| d.id == id);
+                }
             }
             note.disk = Some(doc);
             self.index(note.disk.as_ref().unwrap())?;
@@ -219,12 +271,47 @@ impl Store {
         Ok(())
     }
 
+    /// Re-encrypt the full plaintext (front matter and body) with the session
+    /// passphrase and write only ciphertext through `atomic`, so no plaintext
+    /// reaches a temp file. A locked note holds no writable text, so nothing
+    /// is written.
+    fn flush_encrypted(&self, id: &str, note: &mut Note, doc: &mut Document) -> Result<()> {
+        let Some(secret) = self.passphrase(id) else {
+            return Ok(());
+        };
+        doc.text.clone_from(&note.text);
+        doc.set_color(note.color);
+        let ciphertext = crypto::encrypt(&secret, &doc.plaintext()?)?;
+        if !atomic(&doc.path, &ciphertext, Some(&doc.hash))? {
+            // Keep the changed version on disk too, even if the app exits
+            // before a decision.
+            let other = if doc.path.try_exists()? {
+                ensure!(!doc.path.is_symlink(), "invalid note");
+                Some(Document::read(doc.path.clone())?)
+            } else {
+                None
+            };
+            doc.path = doc.path.with_file_name(format!("{}-{}.age", id, new_id()));
+            doc.hash.clear();
+            atomic(&doc.path, &ciphertext, None)?;
+            note.conflict = other.filter(|d| d.id == id);
+        } else {
+            doc.hash = hash(&ciphertext);
+        }
+        Ok(())
+    }
+
     pub fn scan(&self, notes: &mut Notes) -> Result<Vec<String>> {
         let mut groups: BTreeMap<String, Vec<Document>> = BTreeMap::new();
         let mut paths = Vec::new();
         for entry in fs::read_dir(self.root.join("notes"))? {
             let entry = entry?;
-            if entry.file_type()?.is_file() && entry.path().extension().is_some_and(|e| e == "md") {
+            if entry.file_type()?.is_file()
+                && entry
+                    .path()
+                    .extension()
+                    .is_some_and(|e| e == "md" || e == "age")
+            {
                 paths.push(entry.path());
             }
         }
@@ -269,10 +356,17 @@ impl Store {
         for (id, mut docs) in groups {
             let current = notes.get(&id);
             let previous = current.and_then(|n| n.disk.as_ref());
-            let canonical = self.root.join("notes").join(format!("{id}.md"));
+            let dir = self.root.join("notes");
+            // Prefer the canonical `{id}.md`; a fresh launch of an encrypted
+            // note has no previous disk state, so fall back to `{id}.age`.
+            let canonical = [format!("{id}.md"), format!("{id}.age")]
+                .iter()
+                .map(|name| dir.join(name))
+                .find(|p| docs.iter().any(|d| &d.path == p))
+                .unwrap_or_else(|| dir.join(format!("{id}.md")));
             let preferred = previous.map_or(canonical.as_path(), |d| d.path.as_path());
             let i = docs.iter().position(|d| d.path == preferred).unwrap_or(0);
-            let first = docs.remove(i);
+            let mut first = docs.remove(i);
             let other = docs.into_iter().next();
             if previous.is_some_and(|d| d.hash == first.hash && d.path == first.path)
                 && current
@@ -287,9 +381,26 @@ impl Store {
                 Some(n) => n,
                 None => self.restore(&id)?,
             };
+            // While a passphrase is held, re-read the ciphertext so a change
+            // made outside the app is picked up; the decrypted view lives only
+            // in memory. A locked note keeps empty text and null front matter.
+            if first.encrypted() {
+                if let Some(secret) = self.passphrase(&id) {
+                    let raw = fs::read(&first.path)?;
+                    let plaintext = crypto::decrypt(&secret, &raw)
+                        .map_err(|_| anyhow::anyhow!(crypto::WRONG_PASSPHRASE))?;
+                    first.set_plaintext(&plaintext)?;
+                }
+            }
             note.text.clone_from(&first.text);
-            note.color = first.color();
-            if first.meta.is_null() || other.is_some() {
+            note.encrypted = first.encrypted();
+            if !first.encrypted() {
+                note.color = first.color();
+            }
+            // Invalid plaintext opens so the user can repair it; an encrypted
+            // note opens on demand instead, so a locked note never forces a
+            // window at launch.
+            if (!first.encrypted() && first.meta.is_null()) || other.is_some() {
                 note.opened = true;
                 note.visible = true;
                 note.folded = false;
@@ -321,7 +432,7 @@ impl Store {
             Choice::First => (first.clone(), second),
             Choice::Second => (second.clone(), first),
             Choice::Both => {
-                let copy = second.fork(&self.root)?;
+                let copy = second.fork(&self.root, self.passphrase(&first.id).as_ref())?;
                 self.window(&copy.id, note)?;
                 forked = Some(copy);
                 (first.clone(), second)

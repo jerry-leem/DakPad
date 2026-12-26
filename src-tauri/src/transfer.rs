@@ -277,14 +277,15 @@ pub async fn send_note(
 ) -> Result<(), String> {
     let app = window.app_handle().clone();
     let id = window.label().to_owned();
-    let text = state
-        .notes
-        .lock()
-        .unwrap()
-        .get(&id)
-        .ok_or("missing")?
-        .text
-        .clone();
+    let (encrypted, text) = {
+        let notes = state.notes.lock().unwrap();
+        let note = notes.get(&id).ok_or("missing")?;
+        (note.encrypted, note.text.clone())
+    };
+    // 전송은 평문을 네트워크로 보내므로 암호화된 메모는 보낼 수 없다.
+    if encrypted {
+        return Err("encrypted-note".to_string());
+    }
     tauri::async_runtime::spawn_blocking(move || -> Result<()> {
         let (local, root) = folders(&app)?;
         let payload = pack(&root, &id, &text)?;

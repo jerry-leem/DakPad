@@ -39,6 +39,9 @@
     <div role="alert" hidden></div>
     <div id="palette" popover></div>
     <div id="menu" popover>
+      <button id="encrypt" hidden></button>
+      <button id="lock-note" hidden></button>
+      <button id="decrypt" hidden></button>
       <button id="attach"></button>
       <button id="conceal"></button>
       <button id="send"></button>
@@ -69,6 +72,17 @@
       <button id="close-send"></button>
       <output id="send-status"></output>
     </dialog>
+    <dialog id="encrypt-dialog">
+      <div id="encrypt-warnings">
+        <p data-label="encrypt-warning-recovery"></p>
+        <p data-label="encrypt-warning-backup"></p>
+      </div>
+      <input type="password" id="passphrase" />
+      <input type="password" id="passphrase-confirm" />
+      <output id="encrypt-error"></output>
+      <button id="encrypt-apply"></button>
+      <button id="cancel"></button>
+    </dialog>
     <section id="cover" hidden>
       <p></p>
       <button id="reveal"></button>
@@ -84,6 +98,11 @@
         <button id="second"></button>
         <button id="both"></button>
       </div>
+    </section>
+    <section id="unlock-cover" hidden>
+      <input type="password" id="unlock-passphrase" />
+      <button id="unlock"></button>
+      <output id="unlock-error"></output>
     </section>
     <main></main>
     <script type="module" src="/src/start.ts"></script>

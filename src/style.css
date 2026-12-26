@@ -324,3 +324,30 @@ button:disabled {
   inline-size: 100%;
   margin-block-end: 0.3rem;
 }
+#encrypt-dialog input,
+#encrypt-dialog button {
+  display: block;
+  inline-size: 100%;
+  margin-block-end: 0.3rem;
+}
+#encrypt-warnings,
+#encrypt-error,
+#unlock-error {
+  font-size: 13px;
+  color: #832b0f;
+}
+#encrypt-error,
+#unlock-error {
+  display: block;
+}
+#unlock-cover {
+  margin: auto;
+  padding: 12px;
+  font-size: 13px;
+}
+#unlock-cover input,
+#unlock-cover button {
+  display: block;
+  inline-size: 100%;
+  margin-block-end: 0.3rem;
+}

@@ -35,6 +35,10 @@ pub struct Note {
     pub visible: bool,
     #[serde(default)]
     pub content_hidden: bool,
+    /// The note file is encrypted on disk (`.age`). The passphrase itself is
+    /// never stored here; it lives only in `Store::passphrases` while unlocked.
+    #[serde(default)]
+    pub encrypted: bool,
     #[serde(skip, default = "opened")]
     pub opened: bool,
 }
@@ -59,6 +63,7 @@ impl Default for Note {
             pinned: false,
             visible: true,
             content_hidden: false,
+            encrypted: false,
             opened: true,
         }
     }

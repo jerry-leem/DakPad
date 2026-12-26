@@ -123,6 +123,8 @@ Mac에서 `cargo-xwin` 0.25.0으로 Windows x64(MSVC) 앱과 시험 실행 파�
 
 2026-12-26 같은 환경에서 공개된 v0.2.0 deb를 `WEBKIT_DISABLE_DMABUF_RENDERER` 수동 지정 없이 실행해 관리기·설정 창 렌더링, 검색(`English` 1건), 태그 목록, 같은 D-Bus 세션에서의 단일 프로세스 동작, `dpkg -r dak-pad` 제거 후 메모 폴더 유지를 확인했다. `LANG=C.UTF-8` 환경에서 과거 시각 알람이 `zenity` 대화창으로 표시되고 확인 후 `dakpad.sqlite3`의 `alarm_ack`에 1건 기록되며 재실행 시 다시 뜨지 않는 것을 확인했다. `LANG=C`처럼 UTF-8이 아닌 로케일에서는 `zenity`가 한글 제목 인자를 거부해 대화창 없이 종료 코드 255로 실패한다. VM에서의 `WEBKIT_DISABLE_DMABUF_RENDERER=1` 기본 반영 빌드 메모리 재측정과 실제 GPU PC, Windows 업데이트·실기 시험, 실제 두 PC Dropbox 동기화는 아직 미검증이다.
 
+2026-12-26 5단계 메모 암호화(`age = "=0.13.0"`)를 구현했다. 메모별 암호 설정·잠금·해제·복호화, `.age` 파일 저장(평문 임시 파일 미생성), 첨부 일괄 암복호화 및 메모리 복호화 미리보기(외부 앱 열기 차단), 검색 색인 제외·삭제 및 SQLite `VACUUM`, 암호 설정 전 복구 불가·이전 백업/동기화 버전 평문 잔존 경고 UI와 한국어·영어 문구(각 109키 일치)를 추가했다. `cargo test --locked` 77개(암복호화, 틀린 암호 거부, 파일·첨부·SQLite 원시 바이트 평문 0건 및 임시 파일 미잔존, 휴지통·복원·영구 삭제·복호화 포함), `cargo clippy --all-targets --locked`, `npm run build`를 통과했다. 실제 앱 화면에서의 암호 설정·잠금·해제 조작과 Windows·Linux 빌드는 미검증이다.
+
 ## 결정 사항과 조사
 
 - 2026-12-24 사용자 지시로 4단계 배포, 네트워크 전송, HMD 가져오기를 다음 릴리스에 넣는다. 명세 0절의 단계 대기는 이 지시로 해제한다.
@@ -137,4 +139,4 @@ Mac에서 `cargo-xwin` 0.25.0으로 Windows x64(MSVC) 앱과 시험 실행 파�
 
 ## 다음 세션
 
-`git status -sb`와 이 문서를 확인한다. 실제 두 PC와 Dropbox에서 오프라인 편집 후 자동 동기화와 첨부 열기를 확인한다. 집의 Windows PC에서 [Windows 시험](docs/windows-test.md)의 결과 표를 채우고, Windows 설치 파일의 설치·실행 및 v0.2.0 자동 업데이트를 확인한다. Linux는 [수동 시험](docs/manual-test.md)의 남은 항목과 설정이 들어간 빌드의 VM 메모리 재측정, 실제 GPU가 있는 PC 확인이 남았다.
+`git status -sb`와 이 문서를 확인한다. 실제 앱 화면에서 메모 암호화(설정·잠금·해제·첨부 미리보기·복호화)를 확인한다. 실제 두 PC와 Dropbox에서 오프라인 편집 후 자동 동기화와 첨부 열기를 확인한다. 집의 Windows PC에서 [Windows 시험](docs/windows-test.md)의 결과 표를 채우고, Windows 설치 파일의 설치·실행 및 v0.2.0 자동 업데이트를 확인한다. Linux는 [수동 시험](docs/manual-test.md)의 남은 항목과 설정이 들어간 빌드의 VM 메모리 재측정, 실제 GPU가 있는 PC 확인이 남았다.

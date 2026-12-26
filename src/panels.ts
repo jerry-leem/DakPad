@@ -23,6 +23,7 @@ type Page = {
     tags: string[];
     alarm: string | null;
     hidden: boolean;
+    encrypted: boolean;
   }[];
 };
 const root = document.body;
@@ -157,7 +158,11 @@ async function search(offset = 0) {
     const row = document.createElement("article");
     const info = document.createElement("div");
     const title = document.createElement("strong");
-    title.textContent = entry.hidden ? m.masked : entry.title || m.empty;
+    title.textContent = entry.encrypted
+      ? m["encrypted-note"]
+      : entry.hidden
+        ? m.masked
+        : entry.title || m.empty;
     const detail = document.createElement("small");
     detail.textContent = [
       date.format(entry.mtime),

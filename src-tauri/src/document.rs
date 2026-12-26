@@ -1,4 +1,5 @@
-use crate::notes::Color;
+use crate::{crypto, notes::Color};
+use age::secrecy::SecretString;
 use anyhow::{ensure, Result};
 use chrono::{Local, SecondsFormat};
 use sha2::{Digest, Sha256};
@@ -15,7 +16,7 @@ pub fn new_id() -> String {
     Ulid::generate().to_string()
 }
 
-fn hash(data: &[u8]) -> String {
+pub fn hash(data: &[u8]) -> String {
     Sha256::digest(data)
         .iter()
         .map(|b| format!("{b:02x}"))
@@ -126,6 +127,30 @@ impl Document {
     fn load(path: PathBuf, import: bool) -> Result<Self> {
         let raw = fs::read(&path)?;
         let digest = hash(&raw);
+        if path.extension().is_some_and(|e| e == "age") {
+            // Encrypted note: the ciphertext is never parsed or exposed as text.
+            // A conflict copy is named `{id}-{new_id}.age`; its inner id cannot
+            // be read without the passphrase, so it groups under the leading ULID.
+            let stem = path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or_default()
+                .to_ascii_uppercase();
+            let id = match stem.split_once('-') {
+                Some((head, _)) if head.len() == 26 && head.parse::<Ulid>().is_ok() => {
+                    head.to_string()
+                }
+                _ => stem,
+            };
+            return Ok(Self {
+                id,
+                path,
+                hash: digest,
+                text: String::new(),
+                meta: Value::Null,
+                crlf: false,
+            });
+        }
         let source = String::from_utf8_lossy(&raw);
         let crlf = source.contains("\r\n");
         let normalized = source.trim_start_matches('\u{feff}').replace("\r\n", "\n");
@@ -171,7 +196,9 @@ impl Document {
     }
 
     pub fn canonicalize(&mut self) -> Result<()> {
-        let target = self.path.with_file_name(format!("{}.md", self.id));
+        let target = self
+            .path
+            .with_file_name(format!("{}.{}", self.id, self.extension()));
         if self.path != target && !target.try_exists()? {
             ensure!(
                 matches_hash(&self.path, &self.hash)?,
@@ -198,27 +225,70 @@ impl Document {
         }
     }
 
-    pub fn write(&mut self) -> Result<bool> {
+    pub fn encrypted(&self) -> bool {
+        self.path.extension().is_some_and(|e| e == "age")
+    }
+
+    pub fn extension(&self) -> &'static str {
+        if self.encrypted() {
+            "age"
+        } else {
+            "md"
+        }
+    }
+
+    /// The exact bytes `write()` would persist, returned instead of written so
+    /// the caller can encrypt them. Plaintext never touches the disk directly.
+    pub fn plaintext(&self) -> Result<Vec<u8>> {
         ensure!(self.meta.is_mapping(), "invalid front matter");
         let header = yaml_serde::to_string(&self.meta)?;
         let mut data = format!("---\n{header}---\n{}", self.text);
         if self.crlf {
             data = data.replace('\n', "\r\n");
         }
+        Ok(data.into_bytes())
+    }
+
+    /// Adopt decrypted note bytes as this document's in-memory content. While
+    /// a passphrase is held, the document mirrors the decrypted plaintext;
+    /// the file on disk stays ciphertext.
+    pub fn set_plaintext(&mut self, raw: &[u8]) -> Result<()> {
+        let source = String::from_utf8_lossy(raw);
+        self.crlf = source.contains("\r\n");
+        let normalized = source.replace("\r\n", "\n");
+        let (meta, text) = parse(&normalized).ok_or_else(|| anyhow::anyhow!("invalid note"))?;
+        self.meta = meta;
+        self.text = text.into();
+        Ok(())
+    }
+
+    pub fn write(&mut self) -> Result<bool> {
+        ensure!(!self.encrypted(), "encrypted note");
+        let data = self.plaintext()?;
         let expected = (!self.hash.is_empty()).then_some(self.hash.as_str());
-        if !atomic(&self.path, data.as_bytes(), expected)? {
+        if !atomic(&self.path, &data, expected)? {
             return Ok(false);
         }
-        self.hash = hash(data.as_bytes());
+        self.hash = hash(&data);
         Ok(true)
     }
 
-    pub fn fork(&self, root: &Path) -> Result<Self> {
+    pub fn fork(&self, root: &Path, secret: Option<&SecretString>) -> Result<Self> {
         let mut copy = self.clone();
         copy.id = new_id();
-        copy.meta["id"] = Value::String(copy.id.clone());
-        copy.path = self.path.with_file_name(format!("{}.md", copy.id));
+        copy.path = self
+            .path
+            .with_file_name(format!("{}.{}", copy.id, self.extension()));
         copy.hash.clear();
+        if self.encrypted() {
+            // The fork stays ciphertext: decrypt the source, give the copy its
+            // own id, and re-encrypt with the session passphrase.
+            let secret = secret.ok_or_else(|| anyhow::anyhow!("locked note"))?;
+            let raw = fs::read(&self.path)?;
+            let plaintext = crypto::decrypt(secret, &raw)?;
+            copy.set_plaintext(&plaintext)?;
+        }
+        copy.meta["id"] = Value::String(copy.id.clone());
         copy.text = copy.text.replace(
             &format!("attachments/{}/", self.id),
             &format!("attachments/{}/", copy.id),
@@ -228,7 +298,14 @@ impl Document {
         if from.try_exists()? {
             copy_tree(&from, &attachments.join(&copy.id))?;
         }
-        copy.write()?;
+        if self.encrypted() {
+            let secret = secret.ok_or_else(|| anyhow::anyhow!("locked note"))?;
+            let ciphertext = crypto::encrypt(secret, &copy.plaintext()?)?;
+            atomic(&copy.path, &ciphertext, None)?;
+            copy.hash = hash(&ciphertext);
+        } else {
+            copy.write()?;
+        }
         Ok(copy)
     }
 }

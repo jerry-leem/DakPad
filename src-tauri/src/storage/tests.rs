@@ -454,3 +454,174 @@ fn failed_purge_keeps_attachments() -> Result<()> {
     assert_eq!(fs::read(files.join("a.txt"))?, b"a");
     Ok(())
 }
+
+#[test]
+fn crypto_roundtrip_and_wrong_passphrase() -> Result<()> {
+    let secret = SecretString::from("correct-horse-battery".to_string());
+    let wrong = SecretString::from("wrong-passphrase".to_string());
+    let ct = crypto::encrypt_for_test(&secret, b"top-secret-body")?;
+    assert!(!ct.windows(15).any(|w| w == b"top-secret-body"));
+    assert_eq!(crypto::decrypt(&secret, &ct)?, b"top-secret-body");
+    let err = crypto::decrypt(&wrong, &ct).unwrap_err();
+    assert_eq!(crypto::map_error(&err), crypto::WRONG_PASSPHRASE);
+    Ok(())
+}
+
+#[test]
+fn encrypted_note_leaves_no_plaintext_in_files_index_or_temp() -> Result<()> {
+    let (_base, store, mut notes, id) = setup()?;
+    let secret_phrase = "DAKPAD_SECRET_9911";
+    let attach_secret = "ATTACH_SECRET_8822";
+    let dir = store.root.join("attachments").join(&id);
+    fs::create_dir_all(&dir)?;
+    fs::write(dir.join("doc.txt"), attach_secret)?;
+
+    {
+        let note = notes.get_mut(&id).unwrap();
+        edit(note, &format!("# 비밀 제목\n{secret_phrase}"));
+        store.flush(&id, note)?;
+    }
+
+    // 평문 → 암호화 전환
+    let secret = SecretString::from("pass-9911".to_string());
+    {
+        let note = notes.get_mut(&id).unwrap();
+        let doc = note.disk.as_mut().unwrap();
+        doc.text.clone_from(&note.text);
+        let ct = crypto::encrypt_for_test(&secret, &doc.plaintext()?)?;
+        let age_path = doc.path.with_file_name(format!("{id}.age"));
+        atomic(&age_path, &ct, None)?;
+        crate::attachments::encrypt_all(&store.root, &id, &secret)?;
+        fs::remove_file(&doc.path)?;
+        doc.path = age_path;
+        doc.hash = crate::document::hash(&ct);
+        store
+            .passphrases
+            .lock()
+            .unwrap()
+            .insert(id.clone(), secret.clone());
+        note.encrypted = true;
+        note.dirty = None;
+        store.index(note.disk.as_ref().unwrap())?;
+    }
+
+    // 해제된 상태에서 편집 후 저장해도 평문이 디스크에 남지 않음
+    {
+        let note = notes.get_mut(&id).unwrap();
+        edit(note, &format!("# 수정된 비밀\n{secret_phrase}_V2"));
+        store.flush(&id, note)?;
+    }
+
+    // notes/·attachments/·trash/ 모든 파일 바이트 검사 및 임시 파일 잔존 검사
+    for sub in ["notes", "attachments", "trash"] {
+        let base_dir = store.root.join(sub);
+        if !base_dir.exists() {
+            continue;
+        }
+        let mut stack = vec![base_dir];
+        while let Some(cur) = stack.pop() {
+            for entry in fs::read_dir(cur)? {
+                let entry = entry?;
+                let p = entry.path();
+                if entry.file_type()?.is_dir() {
+                    stack.push(p);
+                    continue;
+                }
+                let name = p.file_name().unwrap().to_string_lossy();
+                assert!(!name.starts_with(".tmp"), "temp file leaked: {name}");
+                assert!(
+                    !name.ends_with(".md"),
+                    "plaintext .md leaked after encryption: {name}"
+                );
+                let raw = fs::read(&p)?;
+                assert!(
+                    !raw.windows(secret_phrase.len())
+                        .any(|w| w == secret_phrase.as_bytes()),
+                    "note plaintext leaked in {}",
+                    p.display()
+                );
+                assert!(
+                    !raw.windows(attach_secret.len())
+                        .any(|w| w == attach_secret.as_bytes()),
+                    "attachment plaintext leaked in {}",
+                    p.display()
+                );
+            }
+        }
+    }
+
+    // SQLite DB 파일 전체 바이트 + 검색 결과에서 평문 0건 확인
+    let filter = serde_json::from_value(serde_json::json!({"query": secret_phrase}))?;
+    let page = serde_json::to_value(store.search(&notes, filter)?)?;
+    assert_eq!(page["total"], 0);
+    // SQLite 페이지에 이전 평문이 남지 않도록 vacuum 후 파일 바이트 검사
+    store.vacuum()?;
+    let db_bytes = fs::read(store.local.join("dakpad.sqlite3"))?;
+    assert!(
+        !db_bytes
+            .windows(secret_phrase.len())
+            .any(|w| w == secret_phrase.as_bytes()),
+        "plaintext leaked in sqlite db"
+    );
+
+    // 복호화 후 평문 및 첨부 복원, 재색인 확인
+    {
+        let note = notes.get_mut(&id).unwrap();
+        let doc = note.disk.as_mut().unwrap();
+        let raw = crypto::decrypt(&secret, &fs::read(&doc.path)?)?;
+        doc.set_plaintext(&raw)?;
+        let old = doc.path.clone();
+        doc.path = doc.path.with_file_name(format!("{id}.md"));
+        doc.hash.clear();
+        doc.write()?;
+        crate::attachments::decrypt_all(&store.root, &id, &secret)?;
+        fs::remove_file(old)?;
+        store.passphrases.lock().unwrap().remove(&id);
+        note.encrypted = false;
+        store.index(note.disk.as_ref().unwrap())?;
+    }
+    assert_eq!(fs::read_to_string(dir.join("doc.txt"))?, attach_secret);
+    let filter = serde_json::from_value(serde_json::json!({"query": secret_phrase}))?;
+    let page = serde_json::to_value(store.search(&notes, filter)?)?;
+    assert_eq!(page["total"], 1);
+    Ok(())
+}
+
+#[test]
+fn encrypted_note_trash_restore_and_purge() -> Result<()> {
+    let (_base, store, mut notes, id) = setup()?;
+    let secret = SecretString::from("trash-pass".to_string());
+    let dir = store.root.join("attachments").join(&id);
+    fs::create_dir_all(&dir)?;
+    fs::write(dir.join("f.txt"), b"secret-file")?;
+
+    {
+        let note = notes.get_mut(&id).unwrap();
+        let doc = note.disk.as_mut().unwrap();
+        let ct = crypto::encrypt_for_test(&secret, &doc.plaintext()?)?;
+        let age_path = doc.path.with_file_name(format!("{id}.age"));
+        atomic(&age_path, &ct, None)?;
+        crate::attachments::encrypt_all(&store.root, &id, &secret)?;
+        fs::remove_file(&doc.path)?;
+        doc.path = age_path;
+        doc.hash = crate::document::hash(&ct);
+        note.encrypted = true;
+        store.index(note.disk.as_ref().unwrap())?;
+    }
+
+    for permanent in [false, true] {
+        store.trash(&id, notes.get_mut(&id).unwrap())?;
+        notes.remove(&id);
+        assert!(store.root.join("trash").join(format!("{id}.age")).is_file());
+        assert!(dir.join("f.txt.age").is_file());
+        let filter = serde_json::from_value(serde_json::json!({"trash": true}))?;
+        let page = serde_json::to_value(store.search(&notes, filter)?)?;
+        assert_eq!(page["entries"][0]["encrypted"], true);
+        assert_eq!(page["entries"][0]["title"], "");
+        store.handle_trash(&id, permanent)?;
+        store.scan(&mut notes)?;
+        assert_eq!(notes.contains_key(&id), !permanent);
+        assert_eq!(dir.try_exists()?, !permanent);
+    }
+    Ok(())
+}

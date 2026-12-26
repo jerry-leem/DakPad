@@ -11,9 +11,11 @@ type Snapshot = {
     folded: boolean;
     pinned: boolean;
     content_hidden: boolean;
+    encrypted: boolean;
   };
   settings: { keys: string[]; language: string };
   locked: boolean;
+  unlocked: boolean;
   tags: string[] | null;
   font: string | null;
   alarm: { at: string; repeat: string } | null;
@@ -32,13 +34,22 @@ const alertBox = document.querySelector<HTMLElement>("[role=alert]")!;
 const button = (id: string) =>
   document.querySelector<HTMLButtonElement>("#" + id)!;
 
+function unlocked() {
+  return note.encrypted && snapshot.unlocked;
+}
+function sealed() {
+  return note.encrypted && !unlocked();
+}
+
 function warn(message: string) {
   alertBox.textContent = message;
   alertBox.hidden = false;
 }
 function report(error: unknown) {
   console.error(error);
-  warn(messages.error);
+  if (error === "locked-note") warn(messages["encrypted-attachment-blocked"]);
+  else if (error === "encrypted-note") warn(messages["encrypted-send-blocked"]);
+  else warn(messages.error);
 }
 function label(id: string, key = id) {
   button(id).title = messages[key];
@@ -46,8 +57,13 @@ function label(id: string, key = id) {
 }
 function render() {
   const hidden = note.content_hidden;
+  const sealedNote = sealed();
   cover.hidden = !hidden || note.folded;
-  button("options").hidden = hidden;
+  unlockCover.hidden = !sealedNote;
+  button("options").hidden = hidden || sealedNote;
+  button("encrypt").hidden = note.encrypted;
+  button("lock-note").hidden = !note.encrypted || sealedNote;
+  button("decrypt").hidden = !note.encrypted || sealedNote;
   button("attach").disabled = snapshot.readonly;
   button("to-trash").disabled = snapshot.invalid || !!snapshot.conflict;
   editor.style.fontFamily = snapshot.font
@@ -58,9 +74,9 @@ function render() {
       ? ""
       : note.text.split("\n", 1)[0].trim() || messages.empty;
   title.title = title.textContent;
-  editor.hidden = hidden || note.folded || !!snapshot.conflict;
+  editor.hidden = hidden || note.folded || !!snapshot.conflict || sealedNote;
   comparison.hidden = hidden || note.folded || !snapshot.conflict;
-  button("color").disabled = snapshot.readonly;
+  button("color").disabled = snapshot.readonly || sealedNote;
   if (snapshot.conflict) {
     comparison.querySelector("strong")!.textContent = messages.conflict;
     const [first, second] = comparison.querySelectorAll("pre");
@@ -94,7 +110,8 @@ function publish() {
   void invoke("edit", { text, composing: false }).catch(report);
 }
 function focusEditor() {
-  if (note.folded || note.content_hidden || snapshot.conflict) return;
+  if (note.folded || note.content_hidden || snapshot.conflict || sealed())
+    return;
   view ??= new EditorView({
     parent: editor,
     doc: note.text,
@@ -161,6 +178,7 @@ for (const color of ["yellow", "green", "blue", "pink", "purple", "gray"]) {
 }
 const menu = document.querySelector<HTMLElement>("#menu")!;
 const cover = document.querySelector<HTMLElement>("#cover")!;
+const unlockCover = document.querySelector<HTMLElement>("#unlock-cover")!;
 const field = (id: string) =>
   document.querySelector<HTMLInputElement>("#" + id)!;
 const repeat = document.querySelector<HTMLSelectElement>("#repeat")!;
@@ -188,12 +206,20 @@ function translate() {
     "first",
     "second",
     "both",
+    "encrypt",
+    "lock-note",
+    "decrypt",
+    "unlock",
+    "cancel",
   ])
     button(id).textContent = messages[id];
   cover.querySelector("p")!.textContent = messages.privacy;
   field("address").placeholder = messages.address;
   field("tags").placeholder = messages["tag-hint"];
   field("font").placeholder = messages.default;
+  field("passphrase").placeholder = messages.passphrase;
+  field("passphrase-confirm").placeholder = messages["passphrase-confirm"];
+  field("unlock-passphrase").placeholder = messages.passphrase;
   repeat.replaceChildren(
     ...["none", "daily", "weekly", "monthly", "yearly"].map(
       (id) => new Option(messages[id], id),
@@ -256,7 +282,10 @@ async function send(addr: string) {
     sendStatus.textContent = messages.sent;
   } catch (error) {
     console.error(error);
-    sendStatus.textContent = messages["send-failed"];
+    sendStatus.textContent =
+      error === "encrypted-note"
+        ? messages["encrypted-send-blocked"]
+        : messages["send-failed"];
   }
 }
 button("send").onclick = async () => {
@@ -293,6 +322,76 @@ button("conceal").onclick = button("reveal").onclick = () => {
         view = undefined;
       }
       display();
+    })
+    .catch(report);
+};
+const encryptDialog =
+  document.querySelector<HTMLDialogElement>("#encrypt-dialog")!;
+const encryptError = document.querySelector<HTMLOutputElement>("#encrypt-error")!;
+const unlockError = document.querySelector<HTMLOutputElement>("#unlock-error")!;
+const encryptWarnings = document.querySelector<HTMLElement>("#encrypt-warnings")!;
+let encryptMode = "set";
+function dialogError(target: HTMLOutputElement, error: unknown) {
+  console.error(error);
+  target.textContent =
+    error === "wrong-passphrase"
+      ? messages["wrong-passphrase"]
+      : messages.error;
+}
+function openEncrypt(mode: "set" | "decrypt") {
+  encryptMode = mode;
+  field("passphrase").value = "";
+  field("passphrase-confirm").value = "";
+  encryptError.textContent = "";
+  const set = mode === "set";
+  encryptWarnings.hidden = !set;
+  field("passphrase-confirm").hidden = !set;
+  button("encrypt-apply").textContent = set
+    ? messages["encrypt-apply"]
+    : messages.decrypt;
+  encryptDialog.showModal();
+  field("passphrase").focus();
+}
+button("encrypt").onclick = () => {
+  menu.hidePopover();
+  openEncrypt("set");
+};
+button("decrypt").onclick = () => {
+  menu.hidePopover();
+  openEncrypt("decrypt");
+};
+button("cancel").onclick = () => encryptDialog.close();
+button("encrypt-apply").onclick = () => {
+  const passphrase = field("passphrase").value;
+  if (encryptMode === "set") {
+    if (!passphrase) {
+      encryptError.textContent = messages["passphrase-empty"];
+      return;
+    }
+    if (passphrase !== field("passphrase-confirm").value) {
+      encryptError.textContent = messages["passphrase-mismatch"];
+      return;
+    }
+  }
+  const command = encryptMode === "set" ? "encrypt_note" : "decrypt_note";
+  void invoke(command, { passphrase })
+    .then(() => encryptDialog.close())
+    .catch((error) => dialogError(encryptError, error));
+};
+button("unlock").onclick = () => {
+  unlockError.textContent = "";
+  const passphrase = field("unlock-passphrase").value;
+  void invoke("unlock_note", { passphrase })
+    .then(() => {
+      field("unlock-passphrase").value = "";
+    })
+    .catch((error) => dialogError(unlockError, error));
+};
+button("lock-note").onclick = () => {
+  menu.hidePopover();
+  void invoke("lock_note")
+    .then(() => {
+      unlockError.textContent = "";
     })
     .catch(report);
 };

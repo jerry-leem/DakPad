@@ -134,7 +134,7 @@ pub fn watch(app: &AppHandle) -> Result<()> {
                     && (e.need_rescan()
                         || e.paths
                             .iter()
-                            .any(|p| p.extension().is_some_and(|ext| ext == "md")))
+                            .any(|p| p.extension().is_some_and(|ext| ext == "md" || ext == "age")))
             })
         {
             let _ = tx.send(Signal::Scan);

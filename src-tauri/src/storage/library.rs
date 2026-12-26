@@ -12,6 +12,7 @@ pub struct Entry {
     tags: Vec<String>,
     alarm: Option<String>,
     hidden: bool,
+    encrypted: bool,
 }
 
 #[derive(Deserialize, Default)]
@@ -56,7 +57,9 @@ impl Store {
             for item in fs::read_dir(self.root.join("trash"))? {
                 let item = item?;
                 let path = item.path();
-                if !item.file_type()?.is_file() || path.extension().is_none_or(|s| s != "md") {
+                if !item.file_type()?.is_file()
+                    || path.extension().is_none_or(|s| s != "md" && s != "age")
+                {
                     continue;
                 }
                 let Some(id) = path
@@ -88,6 +91,7 @@ impl Store {
                     tags: labels,
                     alarm: None,
                     hidden: self.restore(id)?.content_hidden,
+                    encrypted: doc.encrypted(),
                 });
             }
         } else {
@@ -119,14 +123,21 @@ impl Store {
                     tags: labels,
                     alarm,
                     hidden: note.content_hidden,
+                    encrypted: note.encrypted,
                 });
             }
-            for doc in notes.values().filter_map(|n| n.disk.as_ref()) {
+            for doc in notes
+                .values()
+                .filter(|n| !n.encrypted)
+                .filter_map(|n| n.disk.as_ref())
+            {
                 all_tags.extend(tags(doc));
             }
         }
         for entry in &mut entries {
-            if entry.hidden {
+            // Hidden and encrypted entries never expose content, even while an
+            // encrypted note is unlocked in memory.
+            if entry.hidden || entry.encrypted {
                 entry.title.clear();
                 entry.tags.clear();
             }
@@ -151,7 +162,8 @@ impl Store {
         let doc = note.disk.as_ref().unwrap();
         let dir = self.root.join("trash");
         ensure!(fs::symlink_metadata(&dir)?.is_dir());
-        move_file(doc, dir.join(format!("{id}.md")))?;
+        let ext = if doc.encrypted() { "age" } else { "md" };
+        move_file(doc, dir.join(format!("{id}.{ext}")))?;
         self.db
             .execute("DELETE FROM note_index WHERE note_id=?", [id])?;
         self.db
@@ -163,13 +175,22 @@ impl Store {
         ensure!(id.parse::<ulid::Ulid>().is_ok());
         let dir = self.root.join("trash");
         ensure!(fs::symlink_metadata(&dir)?.is_dir());
-        let path = dir.join(format!("{id}.md"));
+        // An encrypted note keeps its `.age` name through the trash.
+        let path = ["md", "age"]
+            .iter()
+            .map(|ext| dir.join(format!("{id}.{ext}")))
+            .find(|p| fs::symlink_metadata(p).is_ok_and(|m| m.is_file()))
+            .unwrap_or_else(|| dir.join(format!("{id}.md")));
         ensure!(fs::symlink_metadata(&path)?.is_file());
+        let file_name = path
+            .file_name()
+            .ok_or_else(|| anyhow::anyhow!("invalid trash file"))?
+            .to_owned();
         let doc = Document::read_trash(path)?;
         ensure!(doc.id == id);
         let active = self.root.join("notes");
         ensure!(fs::symlink_metadata(&active)?.is_dir());
-        let target = active.join(format!("{id}.md"));
+        let target = active.join(file_name);
         ensure!(!target.try_exists()?);
         if !permanent {
             return move_file(&doc, target);
@@ -196,6 +217,9 @@ impl Store {
         now: NaiveDateTime,
     ) -> Result<Option<(String, String, String)>> {
         for (id, note) in notes {
+            if note.encrypted {
+                continue;
+            }
             let Some(doc) = &note.disk else { continue };
             let Some(at) = alarm_time(doc).and_then(|s| s.parse().ok()) else {
                 continue;
